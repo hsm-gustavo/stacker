@@ -31,8 +31,8 @@ run: ## Executa o binário compilado (compila caso ainda não exista)
 	@if [ ! -x "$(BINARY)" ]; then $(MAKE) build; fi
 	PORT=$(PORT) ./$(BINARY)
 
-test: ## Executa os testes automatizados do servidor Go e da engine TypeScript (Vitest)
-	cd $(SERVER_DIR) && go test -v ./...
+test: ## Executa os testes automatizados do servidor Go (-race) e da engine TypeScript (Vitest)
+	cd $(SERVER_DIR) && go test -race -v ./...
 	pnpm --dir $(CLIENT_DIR) test
 
 check: ## Executa lint/formatação (Biome) e checagem de tipos (TypeScript) no frontend
