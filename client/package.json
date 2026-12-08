@@ -10,6 +10,8 @@
     "generate-routes": "tsr generate",
     "build": "vite build",
     "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest",
     "format": "biome format",
     "lint": "biome lint",
     "check": "biome check"
@@ -19,6 +21,7 @@
     "@tanstack/react-devtools": "0.10.15",
     "@tanstack/react-router": "1.171.0",
     "@tanstack/react-router-devtools": "1.167.5",
+    "pixi.js": "^8.23.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "tailwindcss": "^4.1.18"
@@ -33,7 +36,8 @@
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^6.0.1",
     "typescript": "^6.0.2",
-    "vite": "^8.0.0"
+    "vite": "^8.0.0",
+    "vitest": "^5.1.2"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
