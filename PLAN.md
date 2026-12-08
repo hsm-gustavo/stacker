@@ -7,12 +7,12 @@ Inspeção consolidada de `client/`, `server/` e `Makefile`:
 - **[`SPEC.md`](./SPEC.md):** Define o MVP do **Stacker** (block-stacker competitivo a 60 Hz com modos Solo *Sprint 40L* / *Zen* e Multiplayer *1v1* em salas privadas), monorepo `client/` + `server/`, renderização de jogo exclusiva em `<canvas>` WebGL (**PixiJS**) e engine determinística em TypeScript puro (`client/src/engine/`).
 - **[`Makefile`](./Makefile):** Configurado e funcional com `make dev`, `make build`, `make run`, `make test`, `make check`, `make detect` e `make clean`.
 - **[`server/`](./server/):** Fase 1 concluída. Servidor HTTP Go (`cmd/stacker/main.go`, `internal/httpserver/server.go`, `internal/web/embed.go`) com `GET /api/health`, proteção de prefixos `/api/*` (`404 JSON`) e `/ws` (`501 JSON`), entrega de estáticos via `//go:embed all:dist` e SPA fallback coberto por testes (`server_test.go`).
-- **[`client/`](./client/):** Fase 1 concluída. Vite 8 com proxy `/api` e `/ws` para `:8080`, React 19, TypeScript 6, Tailwind CSS v4, Biome 2.4.5, TanStack Router configurado com `/`, `/play?mode=sprint|zen`, `/room/$roomId` e `/settings`, persistência tipada em `localStorage` (`client/src/lib/settings.ts`) e contratos base em `client/src/engine/types.ts`.
-  - **O que falta para a Fase 2 em `client/`:**
-    1. Dependências `pixi.js` (renderização WebGL) e `vitest` (testes unitários determinísticos da engine);
-    2. Implementação completa da **Core Engine** em `client/src/engine/` (grid `10x40`, PRNG `Mulberry32`, gerador `7-Bag`, geometria das 7 peças, sistema de rotação CW/CCW/180° com tabelas de *wall kicks*, detecção de *T-Spin* / *Mini*, cálculo de *Ghost Piece*, *Hold Piece*, *Lock Delay* de `500ms` com limite de `15` resets, física de gravidade + `DAS`/`ARR`/`SDF` em *fixed timestep* de `60 Hz` e barramento de eventos tipado);
-    3. Camada de renderização WebGL dedicada em `client/src/game/` (**PixiJS v8**), desenhando tabuleiro, peças, *ghost piece*, previews de *Hold* e *Next Queue (5)* e feedbacks visuais de *line clear* no `<canvas>`, com cleanup estrito `app.destroy(true, { children: true })`;
-    4. Integração na rota `/play` (`Sprint 40L` e `Zen/Endless`) com captura de teclado de baixa latência, contagem regressiva inicial, telemetria em tempo real (tempo, linhas, peças, PPS), recorde pessoal (*Personal Best*) de Sprint no `localStorage` e tela/estado de fim de partida (*Sprint Complete* / *Top Out*) com reinício instantâneo (`KeyR`).
+- **[`client/`](./client/):** Fase 1 concluída + Tarefas 2.1 a 2.4 da Fase 2 concluídas. Vite 8 com proxy `/api` e `/ws` para `:8080`, React 19, TypeScript 6, Tailwind CSS v4, Biome 2.4.5, TanStack Router configurado com `/`, `/play?mode=sprint|zen`, `/room/$roomId` e `/settings`, persistência tipada em `localStorage` (`client/src/lib/settings.ts`), `pixi.js` v8 + `vitest` v5 instalados, e base determinística da engine implementada (`rng.ts`, `pieces.ts`, `rotation.ts`, `board.ts`).
+  - **O que falta para concluir a Fase 2 (Tarefas 2.5 a 2.8):**
+    1. Física de `60 Hz`, `DAS`/`ARR`/`SDF`, *Lock Delay* (`500ms` / `15` resets), *Hold Piece*, cálculo de ataque/combo/B2B e regras de *Sprint 40L* / *Zen* em `client/src/engine/game-engine.ts` e `attack.ts`;
+    2. `FixedTimestepLoop` + `KeyboardInputController` em `client/src/game/`;
+    3. Camada de renderização WebGL em `client/src/game/pixi-stage.ts` (**PixiJS v8**) com cleanup estrito `app.destroy(true, { children: true })`;
+    4. Integração final na rota `/play` com recorde pessoal (*PB*) em `localStorage`.
 
 ---
 
@@ -35,43 +35,43 @@ Inspeção consolidada de `client/`, `server/` e `Makefile`:
 
 ---
 
-## 3. Fase 2 — Core Engine Determinística, PixiJS & Modo Solo (Planejamento Detalhado)
+## 3. Fase 2 — Core Engine Determinística, PixiJS & Modo Solo (Em Andamento)
 
 > **Princípio Arquitetural Obrigatório (`SPEC.md` Seções 2, 3 e 6):**
 > 1. `client/src/engine/*` deve ser **100% TypeScript puro**, zero imports de React, DOM (`window`/`document`) ou PixiJS, permitindo execução idêntica em testes Node/Vitest, partidas Solo e futura simulação/replay 1v1.
 > 2. O tabuleiro `10x20` visível, peças ativas, peças travadas, *ghost piece*, animações de *line clear* e blocos das filas *Hold* / *Next (5)* devem ser renderizados **exclusivamente no `<canvas>` WebGL do PixiJS**, nunca via grades DOM/React.
 
-### Tarefa 2.1 — Dependências e Suíte de Testes da Engine (`client/package.json` & `Makefile`)
-- [ ] Instalar `pixi.js` (v8) como dependência de runtime e `vitest` como `devDependency` em `client/`.
-- [ ] Adicionar script `"test": "vitest run"` e `"test:watch": "vitest"` em `client/package.json`.
-- [ ] Atualizar o alvo `make test` no `Makefile` para executar tanto `go test ./...` (`server/`) quanto `pnpm --dir client test` (`client/`).
+### Tarefa 2.1 — Dependências e Suíte de Testes da Engine (`client/package.json` & `Makefile`) ✅
+- [x] Instalar `pixi.js` (v8) como dependência de runtime e `vitest` como `devDependency` em `client/`.
+- [x] Adicionar script `"test": "vitest run"` e `"test:watch": "vitest"` em `client/package.json`.
+- [x] Atualizar o alvo `make test` no `Makefile` para executar tanto `go test ./...` (`server/`) quanto `pnpm --dir client test` (`client/`).
 
-### Tarefa 2.2 — PRNG Determinístico & Gerador 7-Bag (`client/src/engine/rng.ts`)
-- [ ] Implementar PRNG determinístico `Mulberry32` operando sobre `seed: uint32` (`number >>> 0`), expondo métodos puros/serializáveis de geração de float `[0, 1)` e inteiros limitados, além de permitir clonar estado para *replays*/testes.
-- [ ] Implementar classe/módulo `BagGenerator` (*7-Bag*):
+### Tarefa 2.2 — PRNG Determinístico & Gerador 7-Bag (`client/src/engine/rng.ts`) ✅
+- [x] Implementar PRNG determinístico `Mulberry32` operando sobre `seed: uint32` (`number >>> 0`), expondo métodos puros/serializáveis de geração de float `[0, 1)` e inteiros limitados, além de permitir clonar estado para *replays*/testes.
+- [x] Implementar classe/módulo `BagGenerator` (*7-Bag*):
   - Embaralha lotes das 7 peças (`I, O, T, S, Z, J, L`) via *Fisher-Yates* alimentado exclusivamente pelo `Mulberry32`;
   - Mantém buffer contínuo capaz de fornecer `next()` (consumo ao spawnar peça) e `peek(5)` (*Next Queue* de 5 peças sem mutar o estado futuro).
-- [ ] Testes unitários (`rng.test.ts`): garantir que duas instâncias com a mesma `seed` produzem exatamente a mesma sequência em centenas de peças, e que cada janela alinhada de 7 peças contém permutações sem repetição.
+- [x] Testes unitários (`rng.test.ts`): garantir que duas instâncias com a mesma `seed` produzem exatamente a mesma sequência em centenas de peças, e que cada janela alinhada de 7 peças contém permutações sem repetição.
 
-### Tarefa 2.3 — Geometria das Peças, Rotação (CW / CCW / 180°) e Wall Kicks (`client/src/engine/pieces.ts` & `rotation.ts`)
-- [ ] Definir matrizes/coordenadas locais das 7 peças (`I, O, T, S, Z, J, L`) nos 4 estados de rotação (`0 = spawn`, `1 = R/CW`, `2 = 180°`, `3 = L/CCW`), coordenadas iniciais de *spawn* no topo da área visível/buffer (linhas 19–21) e paleta cromática canônica de alto contraste.
-- [ ] Implementar tabelas padrão de *Wall Kicks* (SRS + tabela de kicks de 180°):
+### Tarefa 2.3 — Geometria das Peças, Rotação (CW / CCW / 180°) e Wall Kicks (`client/src/engine/pieces.ts` & `rotation.ts`) ✅
+- [x] Definir matrizes/coordenadas locais das 7 peças (`I, O, T, S, Z, J, L`) nos 4 estados de rotação (`0 = spawn`, `1 = R/CW`, `2 = 180°`, `3 = L/CCW`), coordenadas iniciais de *spawn* no topo da área visível/buffer (linhas 18–19) e paleta cromática canônica de alto contraste.
+- [x] Implementar tabelas padrão de *Wall Kicks* (SRS + tabela de kicks de 180°):
   - Tabela dedicada para `J, L, S, T, Z`;
   - Tabela dedicada para `I`;
   - Comportamento neutro para `O`;
   - Suporte completo a `rotateCW` (`+1 mod 4`), `rotateCCW` (`+3 mod 4`) e `rotate180` (`+2 mod 4`), retornando a nova posição `(x, y)`, novo `RotationState` e índice do kick utilizado.
-- [ ] Implementar detector de **Spin (`T-Spin` e `T-Spin Mini`)** baseado na regra dos 4 cantos diagonais ao redor do pivô da peça `T` quando o último movimento bem-sucedido antes do lock foi uma rotação (já preparando a pontuação de ataque da Fase 3 e telemetria de ação no Solo).
-- [ ] Testes unitários (`rotation.test.ts`): validar kicks junto às paredes esquerda/direita, piso, kicks de `I` e `T-Spin` slots clássicos.
+- [x] Implementar detector de **Spin (`T-Spin` e `T-Spin Mini`)** baseado na regra dos 4 cantos diagonais ao redor do pivô da peça `T` quando o último movimento bem-sucedido antes do lock foi uma rotação (já preparando a pontuação de ataque da Fase 3 e telemetria de ação no Solo).
+- [x] Testes unitários (`rotation.test.ts`): validar kicks junto às paredes esquerda/direita, piso, kicks de `I` e `T-Spin` slots clássicos.
 
-### Tarefa 2.4 — Matriz `10x40`, Colisão, Ghost Piece e Limpeza de Linhas (`client/src/engine/board.ts`)
-- [ ] Representar o tabuleiro de **10 colunas × 40 linhas** (`0..19` buffer superior invisível + `20..39` área visível, ou coordenada `y` bem documentada do fundo ao topo) usando estrutura compacta e rápida (`Uint8Array` linear `400` células ou matriz tipada imutável por snapshot).
-- [ ] Implementar operações puras do `Board`:
+### Tarefa 2.4 — Matriz `10x40`, Colisão, Ghost Piece e Limpeza de Linhas (`client/src/engine/board.ts`) ✅
+- [x] Representar o tabuleiro de **10 colunas × 40 linhas** (`0..19` buffer superior invisível + `20..39` área visível) usando estrutura compacta e rápida (`Uint8Array` linear `400` células).
+- [x] Implementar operações puras do `Board`:
   - `canPlace(piece, x, y, rotation)`: verificação de limites laterais, piso e células ocupadas;
   - `computeGhostY(piece, x, y, rotation)`: projeção instantânea até o ponto mais baixo válido para renderização da *Ghost Piece* e destino do *Hard Drop*;
   - `lockPiece(piece, x, y, rotation)`: gravação dos 4 minós na matriz e verificação de *Lock Out* / *Block Out* (*Top Out*);
   - `clearFullLines()`: remoção de linhas completas, compactação gravitacional das linhas superiores e retorno da contagem/índices das linhas limpas.
-- [ ] Preparar método `insertGarbageLines(lines, holeColumn)` na matriz para manter compatibilidade direta com a Fase 3 (1v1) e permitir testes isolados desde já.
-- [ ] Testes unitários (`board.test.ts`): colisão em bordas, cálculo de *ghost Y*, limpeza simples/quad (4 linhas simultâneas) e condição de *Top Out* no spawn.
+- [x] Preparar método `insertGarbageLines(lines, holeColumn)` na matriz para manter compatibilidade direta com a Fase 3 (1v1) e permitir testes isolados desde já.
+- [x] Testes unitários (`board.test.ts`): colisão em bordas, cálculo de *ghost Y*, limpeza simples/quad (4 linhas simultâneas), *Top Out* e inserção de *garbage*.
 
 ### Tarefa 2.5 — Física 60 Hz, Handling (`DAS`/`ARR`/`SDF`), Lock Delay, Hold e Eventos (`client/src/engine/game-engine.ts` & `attack.ts`)
 - [ ] Expandir `client/src/engine/types.ts` com o snapshot de leitura para o renderer (`EngineSnapshot`: células do board, peça ativa, `ghostY`, `holdPiece`, `holdLocked`, `nextQueue[5]`, `pendingGarbage`, métricas de partida, status `countdown | playing | finished`).
@@ -146,18 +146,18 @@ Mantemos as regras da Seção de Design estabelecidas na Fase 1, com foco especi
 ## 5. Ordem de Execução Sugerida (Fase 2)
 
 ```text
-2.1 Setup (pixi.js + vitest + Makefile)
+2.1 Setup (pixi.js + vitest + Makefile) [CONCLUÍDO]
  │
  ▼
-2.2 PRNG Mulberry32 + 7-Bag ──► Testes unitários
+2.2 PRNG Mulberry32 + 7-Bag ──► Testes unitários [CONCLUÍDO]
  │
  ▼
-2.3 Peças + SRS Wall Kicks (CW/CCW/180°) + T-Spin ──► Testes unitários
+2.3 Peças + SRS Wall Kicks (CW/CCW/180°) + T-Spin ──► Testes unitários [CONCLUÍDO]
  │
  ▼
-2.4 Board 10x40 + Ghost Y + Line Clear ──► Testes unitários
+2.4 Board 10x40 + Ghost Y + Line Clear ──► Testes unitários [CONCLUÍDO]
  │
- ▼
+ ▼  <── Ponto de revisão atual
 2.5 GameEngine 60 Hz (DAS/ARR/SDF, Lock Delay 500ms/15x, Hold, Attack/Events, Sprint/Zen) ──► Testes unitários
  │
  ▼
