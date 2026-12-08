@@ -41,25 +41,26 @@ func TestAPIAndWSRoutesNeverFallbackToSPA(t *testing.T) {
 	}
 	handler := httpserver.NewHandler(mockFS)
 
-	cases := []struct {
-		path       string
-		wantStatus int
-	}{
-		{path: "/api/does-not-exist", wantStatus: http.StatusNotFound},
-		{path: "/ws", wantStatus: http.StatusNotImplemented},
+	// Unknown /api/* must return 404 JSON.
+	apiReq := httptest.NewRequest(http.MethodGet, "/api/does-not-exist", nil)
+	apiRec := httptest.NewRecorder()
+	handler.ServeHTTP(apiRec, apiReq)
+	if apiRec.Code != http.StatusNotFound {
+		t.Errorf("/api/does-not-exist: expected status 404, got %d", apiRec.Code)
+	}
+	if strings.Contains(apiRec.Body.String(), "<div id=\"app\">") {
+		t.Errorf("/api/does-not-exist: unexpectedly returned SPA index.html")
 	}
 
-	for _, tc := range cases {
-		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
-		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, req)
-
-		if rec.Code != tc.wantStatus {
-			t.Errorf("%s: expected status %d, got %d", tc.path, tc.wantStatus, rec.Code)
-		}
-		if strings.Contains(rec.Body.String(), "<div id=\"app\">") {
-			t.Errorf("%s: unexpectedly returned SPA index.html", tc.path)
-		}
+	// Plain HTTP GET /ws without WebSocket upgrade headers must reject upgrade (426) and never return SPA HTML.
+	wsReq := httptest.NewRequest(http.MethodGet, "/ws", nil)
+	wsRec := httptest.NewRecorder()
+	handler.ServeHTTP(wsRec, wsReq)
+	if wsRec.Code != http.StatusUpgradeRequired && wsRec.Code != http.StatusBadRequest {
+		t.Errorf("/ws: expected status 426 or 400 without upgrade headers, got %d", wsRec.Code)
+	}
+	if strings.Contains(wsRec.Body.String(), "<div id=\"app\">") {
+		t.Errorf("/ws: unexpectedly returned SPA index.html")
 	}
 }
 

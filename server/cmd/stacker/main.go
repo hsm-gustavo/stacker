@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/hsm-gustavo/stacker/server/internal/httpserver"
+	"github.com/hsm-gustavo/stacker/server/internal/rooms"
 	"github.com/hsm-gustavo/stacker/server/internal/web"
 )
 
@@ -23,9 +24,12 @@ func main() {
 		log.Fatalf("failed to load embedded dist filesystem: %v", err)
 	}
 
+	hub := rooms.NewHub(rooms.Config{})
+	defer hub.Close()
+
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           httpserver.NewHandler(distFS),
+		Handler:           httpserver.NewHandlerWithHub(distFS, hub),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
