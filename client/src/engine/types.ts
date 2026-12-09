@@ -1,6 +1,6 @@
 /**
  * Pure TypeScript contracts for Stacker's deterministic core engine.
- * Decoupled 100% from React, DOM, and PixiJS per SPEC.md Section 2 & 3.
+ * Decoupled 100% from React, DOM, WebSocket, and PixiJS per SPEC.md Section 2 & 3.
  */
 
 export const BOARD_COLS = 10;
@@ -18,6 +18,8 @@ export const DEFAULT_COUNTDOWN_TICKS = 180; // 3 seconds at 60 Hz
 export const DEFAULT_GRAVITY_MS = 1000; // 1 row per second baseline gravity
 
 export type SoloMode = "sprint" | "zen";
+
+export type GameMode = SoloMode | "versus";
 
 export type PieceType = "I" | "O" | "T" | "S" | "Z" | "J" | "L";
 
@@ -82,7 +84,7 @@ export interface EngineStats {
 }
 
 export interface EngineSnapshot {
-	readonly mode: SoloMode;
+	readonly mode: GameMode;
 	readonly phase: MatchPhase;
 	/** Remaining countdown value (`3`, `2`, `1`, or `0` during active play). */
 	readonly countdownSeconds: number;

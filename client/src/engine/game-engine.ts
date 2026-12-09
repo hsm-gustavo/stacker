@@ -14,6 +14,7 @@ import {
 	ENGINE_TICK_MS,
 	type EngineEventMap,
 	type EngineSnapshot,
+	type GameMode,
 	type GameOverReason,
 	type HandlingConfig,
 	LOCK_DELAY_MS,
@@ -22,7 +23,6 @@ import {
 	NEXT_QUEUE_SIZE,
 	type PieceType,
 	type RotationState,
-	type SoloMode,
 	SPRINT_TARGET_LINES,
 } from "./types";
 
@@ -34,7 +34,7 @@ export interface PendingGarbageBatch {
 }
 
 export interface GameEngineOptions {
-	readonly mode: SoloMode;
+	readonly mode: GameMode;
 	readonly seed: number;
 	readonly handling?: HandlingConfig;
 	/** Countdown duration in 60 Hz ticks (defaults to `180` = 3s; pass `0` in unit tests for instant start). */
@@ -77,11 +77,24 @@ function getMaxMinoY(
 }
 
 /**
+ * Computes the number of 60 Hz countdown ticks remaining until a target Unix timestamp (`startAtMs`).
+ */
+export function computeCountdownTicksForStartAt(
+	startAtMs: number,
+	nowMs: number,
+	maxTicks = DEFAULT_COUNTDOWN_TICKS * 2,
+): number {
+	const remainingMs = Math.max(0, startAtMs - nowMs);
+	const rawTicks = Math.round(remainingMs / ENGINE_TICK_MS);
+	return Math.max(0, Math.min(maxTicks, rawTicks));
+}
+
+/**
  * Pure 60 Hz deterministic block-stacker simulation engine.
- * Zero dependencies on React, DOM, or PixiJS.
+ * Zero dependencies on React, DOM, WebSocket, or PixiJS.
  */
 export class GameEngine {
-	private mode: SoloMode;
+	private mode: GameMode;
 	private seed: number;
 	private handling: HandlingConfig;
 	private readonly initialCountdownTicks: number;
@@ -147,7 +160,7 @@ export class GameEngine {
 		this.bag = new BagGenerator(this.seed);
 		this.garbageRng = new Mulberry32((this.seed ^ 0x9e3779b9) >>> 0);
 
-		this.reset(this.seed, this.mode);
+		this.reset(this.seed, this.mode, this.initialCountdownTicks);
 	}
 
 	/** Subscribes to engine events (`lineClear`, `garbageSent`, `pieceLocked`, `gameOver`). Returns an unsubscribe fn. */
@@ -166,8 +179,12 @@ export class GameEngine {
 		this.handling = { ...handling };
 	}
 
-	/** Resets the board and match state with a given seed and mode. */
-	reset(newSeed?: number, newMode?: SoloMode): void {
+	/** Resets the board and match state with a given seed, mode, and optional countdown ticks override. */
+	reset(
+		newSeed?: number,
+		newMode?: GameMode,
+		countdownTicksOverride?: number,
+	): void {
 		if (typeof newSeed === "number") {
 			this.seed = newSeed >>> 0;
 		}
@@ -201,9 +218,14 @@ export class GameEngine {
 		this.lastAction = null;
 		this.garbageQueue = [];
 
-		if (this.initialCountdownTicks > 0) {
+		const resolvedCountdownTicks =
+			typeof countdownTicksOverride === "number"
+				? Math.max(0, Math.trunc(countdownTicksOverride))
+				: this.initialCountdownTicks;
+
+		if (resolvedCountdownTicks > 0) {
 			this.phase = "countdown";
-			this.remainingCountdownTicks = this.initialCountdownTicks;
+			this.remainingCountdownTicks = resolvedCountdownTicks;
 		} else {
 			this.phase = "playing";
 			this.remainingCountdownTicks = 0;

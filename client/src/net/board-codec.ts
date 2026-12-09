@@ -113,7 +113,7 @@ export function deserializeBoardState(
 	}
 
 	return {
-		mode: "zen",
+		mode: "versus",
 		phase,
 		countdownSeconds,
 		gameOverReason: phase === "finished" ? "topOut" : null,
@@ -155,7 +155,7 @@ export function createEmptyOpponentSnapshot(
 	countdownSeconds = 3,
 ): EngineSnapshot {
 	return {
-		mode: "zen",
+		mode: "versus",
 		phase,
 		countdownSeconds,
 		gameOverReason: null,

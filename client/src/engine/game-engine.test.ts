@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GameEngine } from "./game-engine";
+import { computeCountdownTicksForStartAt, GameEngine } from "./game-engine";
 import { getPieceCells } from "./pieces";
 import {
 	BOARD_COLS,
@@ -374,5 +374,100 @@ describe("GameEngine (60 Hz deterministic simulation)", () => {
 		expect(gameOverEvents).toHaveLength(1);
 		expect(gameOverEvents[0].reason).toBe("sprintComplete");
 		expect(gameOverEvents[0].elapsedMs).toBeGreaterThan(0);
+	});
+
+	it("runs 1v1 versus mode past 40 lines with shared seed and cross-wired garbage cancellation/topOut", () => {
+		const now = 1_700_000_000_000;
+		expect(computeCountdownTicksForStartAt(now + 3000, now)).toBe(180);
+		expect(computeCountdownTicksForStartAt(now - 250, now)).toBe(0);
+
+		const sharedSeed = 0x51a7c3e9;
+		const playerA = new GameEngine({
+			mode: "versus",
+			seed: sharedSeed,
+			countdownTicks: 0,
+			gravityMs: 5000,
+		});
+		const playerB = new GameEngine({
+			mode: "versus",
+			seed: sharedSeed,
+			countdownTicks: 0,
+			gravityMs: 5000,
+		});
+
+		// Both engines receive the exact same initial active piece and 5-piece preview queue
+		expect(playerA.getSnapshot().activePiece?.type).toBe(
+			playerB.getSnapshot().activePiece?.type,
+		);
+		expect(playerA.getSnapshot().nextQueue).toEqual(
+			playerB.getSnapshot().nextQueue,
+		);
+
+		let aToBGarbage = 0;
+		playerA.on("garbageSent", (ev) => {
+			if (ev.lines > 0) {
+				aToBGarbage += ev.lines;
+				playerB.enqueueGarbage(ev.lines, 0);
+			}
+		});
+		playerB.on("garbageSent", (ev) => {
+			if (ev.lines > 0) {
+				playerA.enqueueGarbage(ev.lines, 9);
+			}
+		});
+
+		// Let playerA stack cleanly past 45 lines (must NOT end at 40L in versus mode!)
+		// while playerB drops lazily in center so garbage + misdrops eventually top out playerB.
+		let turn = 0;
+		while (
+			playerA.getSnapshot().phase === "playing" &&
+			(playerA.getSnapshot().stats.linesCleared < 45 ||
+				playerB.getSnapshot().phase === "playing") &&
+			turn < 260
+		) {
+			turn++;
+			const snapA = playerA.getSnapshot();
+			const activeA = snapA.activePiece;
+			if (!activeA) break;
+
+			const { rotation, targetX } = pickBestPlacement(
+				snapA.cells,
+				activeA.type,
+			);
+			if (rotation === 1) playerA.rotateCW();
+			else if (rotation === 2) playerA.rotate180();
+			else if (rotation === 3) playerA.rotateCCW();
+			playerA.tick();
+
+			while (
+				playerA.getSnapshot().phase === "playing" &&
+				(playerA.getSnapshot().activePiece?.x ?? targetX) !== targetX
+			) {
+				const cx = playerA.getSnapshot().activePiece?.x ?? targetX;
+				if (cx < targetX) {
+					playerA.setMoveRight(true);
+					playerA.tick();
+					playerA.setMoveRight(false);
+				} else {
+					playerA.setMoveLeft(true);
+					playerA.tick();
+					playerA.setMoveLeft(false);
+				}
+			}
+			playerA.hardDrop();
+			playerA.tick();
+
+			// Every 8th turn, playerB hard-drops straight down without clearing, causing queued garbage to rise
+			if (playerB.getSnapshot().phase === "playing" && turn % 8 === 0) {
+				playerB.hardDrop();
+				playerB.tick();
+			}
+		}
+
+		expect(playerA.getSnapshot().phase).toBe("playing");
+		expect(playerA.getSnapshot().stats.linesCleared).toBeGreaterThanOrEqual(45);
+		expect(aToBGarbage).toBeGreaterThan(0);
+		expect(playerB.getSnapshot().phase).toBe("finished");
+		expect(playerB.getSnapshot().gameOverReason).toBe("topOut");
 	});
 });
