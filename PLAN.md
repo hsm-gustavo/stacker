@@ -7,7 +7,7 @@ Inspeção consolidada de `client/`, `server/` e `Makefile`:
 - **[`SPEC.md`](./SPEC.md):** Define o MVP do **Stacker** (block-stacker competitivo a 60 Hz com modos Solo *Sprint 40L* / *Zen* e Multiplayer *1v1* em salas privadas), monorepo `client/` + `server/`, renderização de jogo exclusiva em `<canvas>` WebGL (**PixiJS**) e engine determinística em TypeScript puro (`client/src/engine/`).
 - **[`Makefile`](./Makefile):** Configurado e funcional com `make dev`, `make build`, `make run`, `make test` (`go test -race` + Vitest), `make check`, `make detect` e `make clean`.
 - **[`server/`](./server/):** Fase 1 e **Fase 3 (Etapa 1)** concluídas. Servidor HTTP + WebSocket Go (`cmd/stacker/main.go`, `internal/httpserver/`, `internal/rooms/`, `internal/protocol/`, `internal/web/embed.go`) com `github.com/coder/websocket`, `Hub` de salas concorrente, ator `Room` em goroutine dedicada via channels (2 jogadores, limpeza automática de `30s`, ciclo `waiting → countdown → playing → finished` + *Rematch*), endpoints `POST /api/rooms` e `GET /api/rooms/{roomId}`, `GET /ws` com *keepalive* e testes `go test -race ./...`.
-- **[`client/`](./client/):** Fases 1 e 2 concluídas. Vite 8 com proxy `/api` e `/ws` para `:8080`, React 19, TypeScript 6, Tailwind CSS v4, Biome 2.4.5, TanStack Router, **Core Engine 100% TypeScript pura** (`client/src/engine/` com 28 testes Vitest cobrindo `Mulberry32`, `7-Bag`, SRS/180°, `T-Spin`, `10x40`, `DAS`/`ARR`/`SDF`, *lock delay*, *attack/combo/B2B* e fila/cancelamento de *garbage*), **renderização WebGL PixiJS v8** (`BoardView` + `StackerPixiStage` em `client/src/game/pixi-stage.ts`) e modos **Sprint 40L** e **Zen / Endless** jogáveis em `/play`. As rotas `/` e `/room/$roomId` já possuem *nicknames* persistidos (`client/src/lib/settings.ts`) e casca visual de lobby pronta para conexão real na Etapa 2.
+- **[`client/`](./client/):** Fases 1, 2 e **Fase 3 (Etapa 2)** concluídas. Vite 8 com proxy `/api` e `/ws` para `:8080`, React 19, TypeScript 6, Tailwind CSS v4, Biome 2.4.5, TanStack Router, **Core Engine 100% TypeScript pura** (`client/src/engine/`), **renderização WebGL PixiJS v8** (`BoardView` + `StackerPixiStage` em `client/src/game/pixi-stage.ts`), modos **Sprint 40L** / **Zen** jogáveis em `/play`, camada de rede tipada (`client/src/net/protocol.ts`, `board-codec.ts`, `ws-client.ts` com 31 testes Vitest) e **Lobby 1v1 ao vivo** em `/room/$roomId` (tratamento de sala inexistente/lotada, `join_room`, `set_nickname`, `player_ready`, placar e *Rematch*).
 
 ---
 
@@ -58,61 +58,31 @@ A execução da Fase 3 está dividida em **3 etapas sequenciais e verificáveis*
 
 #### Tarefa 3.1.1 — Dependência WebSocket & Protocolo JSON Tipado (`server/go.mod` & `server/internal/protocol/`) ✅
 - [x] Adicionar `github.com/coder/websocket` ao `server/go.mod`.
-- [x] Criar `server/internal/protocol/messages.go` (+ `messages_test.go`) com envelopes JSON compactos e *structs* estritamente tipados (`{ "type": "...", "payload": ... }`):
-  - **Client → Server (`SPEC.md` Seção 5):**
-    - `join_room`: `{ roomId, nickname }`
-    - `player_ready`: `{ ready }`
-    - `set_nickname`: `{ nickname }` (atualização em lobby quando não estiver `ready`)
-    - `board_state`: snapshot compacto da partida (`cells` codificado em Base64, `activePiece`, `holdPiece`, `holdLocked`, `nextQueue`, `pendingGarbage`, `lastAction` e `stats`)
-    - `send_garbage`: `{ lines }` (validado no servidor: `1 <= lines <= 20`)
-    - `player_top_out`: `{ stats }`
-  - **Server → Client (`SPEC.md` Seção 5):**
-    - `room_state`: `{ roomId, selfId, phase: "waiting" | "countdown" | "playing" | "finished", matchCount, players: [{ id, slot, nickname, ready, wins }] }`
-    - `match_start`: `{ matchId, seed, startAt }` (`seed: uint32` compartilhada do `7-Bag` + `startAt` em Unix ms para contagem regressiva sincronizada de `3s`)
-    - `opponent_state`: repasse imediato do `board_state` validado do adversário
-    - `receive_garbage`: `{ lines, holeColumn }` (`holeColumn` `0..9` sorteado deterministicamente pelo servidor por lote de ataque, garantindo buraco alinhado nas linhas do mesmo ataque conforme `SPEC.md` Seção 3 & 5)
-    - `match_end`: `{ matchId, winnerId, reason: "opponent_top_out" | "opponent_disconnect", players }`
-    - `error`: `{ code: "room_not_found" | "room_full" | "invalid_state" | "bad_payload", message }`
+- [x] Criar `server/internal/protocol/messages.go` (+ `messages_test.go`) com envelopes JSON compactos e *structs* estritamente tipados (`{ "type": "...", "payload": ... }`).
 
 #### Tarefa 3.1.2 — Ator `Room` por Goroutine + `Hub` Concorrente (`server/internal/rooms/`) ✅
-- [x] Implementar `server/internal/rooms/room.go`:
-  - Cada `Room` executa seu próprio *event loop* em uma **goroutine dedicada** processando comandos via channels (`joinCh`, `leaveCh`, `msgCh`, timers internos), eliminando *race conditions* de estado de partida sem locks espalhados (`SPEC.md` Seção 5).
-  - Capacidade estrita de até **2 jogadores ativos** (`slot 1` e `slot 2`); tentativas excedentes recebem `room_full`.
-  - **Limpeza automática (`30s` configurável):** quando a sala fica com `0` jogadores conectados (ou recém-criada via REST aguardando o criador conectar no WS), inicia `time.Timer` de `30s`; se ninguém entrar antes de expirar, a sala remove-se do `Hub` e encerra sua goroutine.
-  - **Máquina de estados da sala:** `waiting` → `countdown` / `playing` → `finished` com suporte completo a **Revanche (*Rematch*)** na mesma sala.
-- [x] Implementar `server/internal/rooms/hub.go`:
-  - Registro `RWMutex` enxuto mapeando `roomId` normalizado (`[a-z0-9-_]{2,32}`) → `*Room`, expondo `CreateRoom(requestedID string)`, `GetRoom(roomID string)`, `Count()` e `Close()`.
+- [x] Implementar `server/internal/rooms/room.go` (goroutine dedicada via channels, 2 jogadores, limpeza automática de `30s`, ciclo `waiting → countdown → playing → finished` + *Rematch*).
+- [x] Implementar `server/internal/rooms/hub.go`.
 
 #### Tarefa 3.1.3 — Endpoints HTTP de Salas & Handler WebSocket (`server/internal/httpserver/`) ✅
-- [x] Adicionar rotas REST leves em `server/internal/httpserver/server.go` para suportar o requisito explícito de `SPEC.md` Seção 4 (*"Se a sala não existir, oferece opção de criar ou voltar ao menu"*):
-  - `POST /api/rooms`: cria uma nova sala no `Hub` (aceitando `roomId` opcional válido ou gerando slug curto legível) e retorna `201 Created` `{ exists, created, roomId, phase, playerCount, maxPlayers }`.
-  - `GET /api/rooms/{roomId}`: consulta existência/ocupação da sala (`{ exists, roomId, phase, playerCount, maxPlayers }`) sem efeitos colaterais.
-- [x] Implementar `server/internal/httpserver/ws.go` substituindo o placeholder `501` em `GET /ws` com upgrade via `websocket.Accept`, handshake `join_room`, loops dedicados de leitura + escrita e *keepalive* (`Ping`).
-- [x] **Testes automatizados Go (`go test -race ./...`):** `messages_test.go`, `room_test.go`, `ws_test.go` e `server_test.go`.
+- [x] Rotas `POST /api/rooms` e `GET /api/rooms/{roomId}` em `server/internal/httpserver/server.go`.
+- [x] Handler WebSocket `GET /ws` em `server/internal/httpserver/ws.go` + suíte `go test -race ./...` (`room_test.go`, `ws_test.go`, `server_test.go`).
 
 ---
 
-### Etapa 2 — Cliente WebSocket Tipado & Lobby 1v1 em `/room/$roomId` (`client/`)
+### Etapa 2 — Cliente WebSocket Tipado & Lobby 1v1 em `/room/$roomId` (`client/`) ✅
 
-#### Tarefa 3.2.1 — Contratos de Rede & Codec Compacto de Tabuleiro (`client/src/net/`)
-- [ ] Criar `client/src/net/protocol.ts`: uniões discriminadas TypeScript espelhando 1:1 todas as mensagens `ClientMessage` e `ServerMessage` do servidor Go, além dos tipos REST de `/api/rooms`.
-- [ ] Criar `client/src/net/board-codec.ts` (+ testes unitários `board-codec.test.ts` no Vitest):
-  - Serializar `Uint8Array(400)` (`10x40`) para string Base64 compacta (`536` chars / `400` bytes brutos) e desserializar de volta com validação estrita de tamanho (`400` células) e valores (`0..8`), reconstruindo um `EngineSnapshot` pronto para ser consumido diretamente pelo `BoardView` do PixiJS.
-- [ ] Criar `client/src/net/ws-client.ts`:
-  - Cliente WebSocket encapsulado resolvendo automaticamente `ws://` ou `wss://` sobre `window.location.host` (`/ws`), gerenciamento de estado de conexão (`connecting | connected | disconnected | error`), fila/envio tipado `send(msg)` e fechamento determinístico no `dispose()` / unmount da rota.
+#### Tarefa 3.2.1 — Contratos de Rede & Codec Compacto de Tabuleiro (`client/src/net/`) ✅
+- [x] Criar `client/src/net/protocol.ts`: uniões discriminadas TypeScript espelhando 1:1 todas as mensagens `ClientMessage` e `ServerMessage` do servidor Go, além dos helpers REST `createRoomApi` e `fetchRoomInfoApi`.
+- [x] Criar `client/src/net/board-codec.ts` (+ testes unitários `board-codec.test.ts` no Vitest):
+  - Serialização `Uint8Array(400)` (`10x40`) ↔ Base64 (`536` chars) com validação estrita de tamanho (`400` células) e valores (`0..8`), reconstruindo `EngineSnapshot` pronto para o `BoardView` do PixiJS.
+- [x] Criar `client/src/net/ws-client.ts`:
+  - Cliente WebSocket `RoomWsClient` resolvendo `ws://` / `wss://` sobre `window.location.host` (`/ws`), fila de mensagens durante `CONNECTING`, status reativo e `dispose()` seguro sob `React.StrictMode`.
 
-#### Tarefa 3.2.2 — Criação/Verificação de Sala & Lobby 1v1 Completo (`client/src/routes/index.tsx` & `room.$roomId.tsx`)
-- [ ] Atualizar `client/src/routes/index.tsx`:
-  - Ao clicar em **"Criar nova sala 1v1"**, chamar `POST /api/rooms` para registrar oficialmente a sala no `Hub` antes de navegar para `/room/$roomId` (Já o fluxo **"Entrar por código"** navega diretamente para `/room/$roomId` para inspecionar se a sala existe).
-- [ ] Atualizar `client/src/routes/room.$roomId.tsx` com os 4 estados reais do ciclo de sala:
-  1. **Sala Inexistente (`!exists` ou `room_not_found`):** cumpre literalmente `SPEC.md` Seção 4 exibindo tela clara no modo `Operate` com as ações **"Criar sala `$roomId`"** (`POST /api/rooms` + conexão WS imediata) ou **"Voltar ao menu"** (`/`).
-  2. **Sala Lotada (`room_full`):** feedback direto informando que os 2 slots já estão ocupados, com ações para criar uma nova sala ou voltar ao menu.
-  3. **Lobby `waiting` Conectado:**
-     - Conecta ao `GET /ws`, envia `join_room({ roomId, nickname })` e sincroniza os slots **Jogador 1** vs **Jogador 2** em tempo real via `room_state`.
-     - Permite copiar link de convite, editar `nickname` enquanto não estiver `Ready` (persistindo em `localStorage` e reenviando atualização) e alternar **"Pronto (`Ready`)"** / **"Cancelar Pronto"**.
-  4. **Pós-Partida (`finished`) & *Rematch*:**
-     - Exibe vencedor, motivo do término (*Top Out* ou desconexão do oponente), placar da sessão na sala, telemetria comparativa (`tabular-nums`) e botão **"Revanche (`Ready`)"** mostrando em tempo real quando o adversário já aceitou a revanche (`1/2 prontos` → `2/2` dispara novo `match_start`).
-- [ ] **Conformidade `impeccable` (`Operate` + `craft-floor`):** zero *eyebrows/kickers*, zero cards dentro de cards, hierarquia limpa de ações e validação com `make detect`.
+#### Tarefa 3.2.2 — Criação/Verificação de Sala & Lobby 1v1 Completo (`client/src/routes/index.tsx` & `room.$roomId.tsx`) ✅
+- [x] Atualizar `client/src/routes/index.tsx` chamando `POST /api/rooms` ao criar nova sala 1v1 e validando códigos na entrada manual.
+- [x] Atualizar `client/src/routes/room.$roomId.tsx` cobrindo sala inexistente (`"Criar sala $roomId"` ou `"Voltar ao menu"` conforme `SPEC.md` Seção 4), sala lotada (`room_full`), lobby conectado em tempo real (`join_room`, `set_nickname`, `player_ready`, cópia de convite) e pós-partida (`match_end` com tabela `tabular-nums` e fluxo de *Rematch*).
+- [x] Validado com `make check` (Biome + `tsc --noEmit`), `make test` (`go test -race` + 31 testes Vitest) e `make detect` (`impeccable detect client/src`).
 
 ---
 

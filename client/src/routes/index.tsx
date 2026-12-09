@@ -7,6 +7,7 @@ import {
 	loadSettings,
 	type PlayerSettings,
 } from "#/lib/settings";
+import { createRoomApi, normalizeRoomId } from "#/net/protocol";
 
 export const Route = createFileRoute("/")({
 	component: HomeRoute,
@@ -15,6 +16,8 @@ export const Route = createFileRoute("/")({
 function HomeRoute() {
 	const navigate = useNavigate();
 	const [roomInput, setRoomInput] = useState("");
+	const [creatingRoom, setCreatingRoom] = useState(false);
+	const [roomError, setRoomError] = useState<string | null>(null);
 	const [settings, setSettings] = useState<PlayerSettings>(
 		createDefaultSettings,
 	);
@@ -23,21 +26,41 @@ function HomeRoute() {
 		setSettings(loadSettings());
 	}, []);
 
-	function handleCreateRoom() {
-		const roomId = generateRoomId();
-		navigate({ to: "/room/$roomId", params: { roomId } });
+	async function handleCreateRoom() {
+		if (creatingRoom) {
+			return;
+		}
+		setCreatingRoom(true);
+		setRoomError(null);
+		try {
+			const created = await createRoomApi();
+			await navigate({
+				to: "/room/$roomId",
+				params: { roomId: created.roomId },
+			});
+		} catch {
+			// Fallback to client-generated code; /room/$roomId will offer direct creation when backend comes up.
+			const fallbackId = generateRoomId();
+			await navigate({
+				to: "/room/$roomId",
+				params: { roomId: fallbackId },
+			});
+		} finally {
+			setCreatingRoom(false);
+		}
 	}
 
 	function handleJoinRoom(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
-		const sanitized = roomInput
-			.trim()
-			.toLowerCase()
-			.replace(/[^a-z0-9-_]/g, "");
-		if (!sanitized) {
+		const normalized = normalizeRoomId(roomInput);
+		if (!normalized) {
+			setRoomError(
+				"Informe um código válido (2 a 32 caracteres: letras, números, - ou _).",
+			);
 			return;
 		}
-		navigate({ to: "/room/$roomId", params: { roomId: sanitized } });
+		setRoomError(null);
+		navigate({ to: "/room/$roomId", params: { roomId: normalized } });
 	}
 
 	return (
@@ -117,9 +140,10 @@ function HomeRoute() {
 						<button
 							type="button"
 							onClick={handleCreateRoom}
-							className="w-full cursor-pointer rounded-lg bg-[var(--fg-primary)] px-4 py-2.5 text-sm font-semibold text-[var(--bg-ground)] hover:opacity-90 transition-opacity"
+							disabled={creatingRoom}
+							className="w-full cursor-pointer rounded-lg bg-[var(--fg-primary)] px-4 py-2.5 text-sm font-semibold text-[var(--bg-ground)] hover:opacity-90 disabled:cursor-wait disabled:opacity-60 transition-opacity"
 						>
-							Criar nova sala 1v1
+							{creatingRoom ? "Criando sala..." : "Criar nova sala 1v1"}
 						</button>
 
 						<form
@@ -137,9 +161,14 @@ function HomeRoute() {
 									id="room-code-input"
 									type="text"
 									value={roomInput}
-									onChange={(e) => setRoomInput(e.target.value)}
+									onChange={(e) => {
+										setRoomInput(e.target.value);
+										if (roomError) {
+											setRoomError(null);
+										}
+									}}
 									placeholder="ex: k7p4m2"
-									maxLength={24}
+									maxLength={32}
 									className="min-w-0 flex-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-ground)] px-3.5 py-2 text-sm font-mono text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)]"
 								/>
 								<button
@@ -150,6 +179,11 @@ function HomeRoute() {
 									Entrar
 								</button>
 							</div>
+							{roomError ? (
+								<p className="mt-2 text-xs text-[var(--status-danger)]">
+									{roomError}
+								</p>
+							) : null}
 						</form>
 					</div>
 				</section>
