@@ -7,14 +7,7 @@ Inspeção consolidada de `SPEC.md`, `PLAN.md`, `client/`, `server/` e `Makefile
 - **[`SPEC.md`](./SPEC.md):** Define o MVP do **Stacker** (block-stacker competitivo a 60 Hz com modos Solo *Sprint 40L* / *Zen* e Multiplayer *1v1* em salas privadas), monorepo `client/` + `server/`, renderização de jogo exclusiva em `<canvas>` WebGL (**PixiJS**), engine determinística em TypeScript puro (`client/src/engine/`) e binário único Go em produção via `//go:embed`.
 - **[`Makefile`](./Makefile):** Configurado com `make dev`, `make build`, `make run`, `make test` (`go test -race` + Vitest), `make check` (Biome + `tsc --noEmit`), `make detect` (`impeccable detect`) e `make clean`.
 - **[`server/`](./server/):** Fases 1 e 3 concluídas. Servidor HTTP + WebSocket Go (`cmd/stacker/main.go`, `internal/httpserver/`, `internal/rooms/`, `internal/protocol/`, `internal/web/embed.go`) com `github.com/coder/websocket`, `Hub` concorrente, goroutine dedicada por `Room` via channels (2 jogadores, TTL `30s`, ciclo `waiting → countdown → playing → finished` + *Rematch* e vitória por desconexão), `embed.FS` com SPA fallback e suíte `go test -race ./...` passando.
-- **[`client/`](./client/):** Fases 1, 2 e 3 concluídas.
-  - **Core Engine & Renderização:** `client/src/engine/` 100% TypeScript puro (`32` testes Vitest) + PixiJS v8 (`BoardView`, `StackerPixiStage`, `DuelPixiStage`) com cores competitivas de peças definidas em `CELL_COLORS_HEX` (`client/src/engine/pieces.ts`).
-  - **Pontos mapeados para a Fase 4 (Polimento do MVP):**
-    1. **Tema visual do site:** `client/src/styles.css` ainda usa uma paleta cinza-azulada básica da Fase 1 (`#0c0e12` / `#13171f`, sem token `--status-danger` declarado no `:root` embora usado em `index.tsx` e `room.$roomId.tsx`, sliders `<input type="range">` nativos sem estilização dedicada e sem favicon/identidade consolidada em `client/index.html`).
-    2. **Tela `/settings`:** já possui base funcional em `client/src/routes/settings.tsx`, mas carece de resolução de conflitos/duplicatas de teclas (hoje duas ações podem receber o mesmo `KeyboardEvent.code`), inputs numéricos precisos + *presets* de handling (`DAS`/`ARR`/`SDF`), configuração de nickname padrão e controles de áudio salvos em `localStorage`.
-    3. **Áudio:** ainda não há sintetizador Web Audio API para feedback sonoro de movimento, rotação, *lock*, *line clears*, *spins*, combos, *garbage* e contagem regressiva.
-    4. **Desconexão/Reconexão 1v1:** `RoomWsClient` ainda não faz reconexão automática com *backoff* em quedas transitórias de rede, e a saída do oponente durante `waiting`/`finished` ou queda local durante `playing` pode receber feedback visual/estado de recuperação muito mais claro.
-    5. **Build único (`go:embed`):** `make build` já compila `bin/stacker`, faltando endurecer cabeçalhos de cache (`immutable` em `/assets/*` vs `no-cache` no `index.html`), *graceful shutdown* no binário Go e validação ponta a ponta (*smoke test*) servindo `client/dist` + SPA fallback + WebSocket diretamente pelo binário compilado.
+- **[`client/`](./client/):** Fases 1, 2, 3 e **Fase 4 (Etapa 1)** concluídas (`36` testes Vitest passando, `0` violações `impeccable detect`). Tema dark minimalista/competitivo em grafite/obsidiana + âmbar tático aplicado em todo o site (com `CELL_COLORS_HEX` das peças 100% intacto) e tela `/settings` completa persistida em `localStorage` com *presets*, inputs numéricos sincronizados, áudio mestre e *swap* automático de conflito de teclas.
 
 ---
 
@@ -55,7 +48,7 @@ Inspeção consolidada de `SPEC.md`, `PLAN.md`, `client/`, `server/` e `Makefile
 
 ---
 
-## 4. Fase 3 — Multiplayer 1v1 em Salas Privadas (ConcluídaConcluída ✅✅)
+## 4. Fase 3 — Multiplayer 1v1 em Salas Privadas (Concluída ✅)
 
 ### Etapas 1 a 3 ✅
 - [x] **Etapa 1 (`server/`):** Protocolo JSON tipado (`internal/protocol/`), `Hub` + goroutine dedicada por `Room` via channels (`internal/rooms/`), endpoints `POST /api/rooms`, `GET /api/rooms/{roomId}` e `GET /ws` com `github.com/coder/websocket` + `go test -race ./...`.
@@ -64,7 +57,7 @@ Inspeção consolidada de `SPEC.md`, `PLAN.md`, `client/`, `server/` e `Makefile
 
 ---
 
-## 5. Fase 4 — Polimento do MVP (Planejada — 3 Etapas)
+## 5. Fase 4 — Polimento do MVP (Em Andamento — 3 Etapas)
 
 A execução da Fase 4 está dividida em **3 etapas sequenciais e verificáveis**, mantendo **intactas as cores atuais das peças do tabuleiro** (`CELL_COLORS_HEX` em `client/src/engine/pieces.ts`) e preservando `client/src/engine/*` 100% livre de dependências externas.
 
@@ -72,33 +65,24 @@ A execução da Fase 4 está dividida em **3 etapas sequenciais e verificáveis*
 
 ### Etapa 1 — Tema Visual Dark Minimalista/Competitivo & Tela `/settings` Completa (`client/`) ✅
 
-#### Tarefa 3.3.1 — Modo `"versus"` na Engine Pura & Alinhamento de Countdown (`client/src/engine/`) ✅
-- [x] Estender `GameMode` (`SoloMode | "versus"`) em `client/src/engine/types.ts` e `client/src/engine/game-engine.ts` mantendo **100% TypeScript puro**:
-  - No modo `"versus"`, a partida não encerra aos `40` clears (opera até `topOut`, contabilizando métricas competitivas de ataque/defesa).
-  - Suportar `countdownTicks` configurável + helper puro `computeCountdownTicksForStartAt` em `GameEngine` para alinhar a contagem regressiva local ao timestamp `match_start.startAt` recebido do servidor.
-- [x] Adicionar testes unitários em `client/src/engine/game-engine.test.ts` validando determinismo idêntico de duas instâncias `"versus"` com a mesma `seed`, continuação além de 40 linhas, troca cruzada de `garbageSent` → `enqueueGarbage(lines, holeColumn)` e `topOut`.
-#### Tarefa 4.1.1 — Nova Paleta & Sistema Visual Dark Minimalista/Competitivo (`client/src/styles.css`, `client/index.html` & Rotas)
-- [ ] Redefinir os tokens de design em `client/src/styles.css` para um tema **grafite/obsidiana minimalista e competitivo** de alta legibilidade e baixa fadiga ocular (modo `Operate` da skill `impeccable`), **sem alterar `CELL_COLORS_HEX` das peças do jogo**:
-  - Superfícies neutras profundas e nítidas (`--bg-ground`, `--bg-panel`, `--bg-elevated`, `--bg-inset`) com separação estrutural por bordas precisas de `1px` (`--border-subtle`, `--border-strong`, `--border-focus`), eliminando qualquer aspecto residual de boilerplate.
-  - Hierarquia tipográfica e cromática refinada (`--fg-primary`, `--fg-secondary`, `--fg-muted`), cor de ação competitiva de alto contraste (`--accent`, `--accent-strong`, `--accent-subtle`, `--accent-ink`) e tokens semânticos completos (`--status-ok`, `--status-warn`, `--status-danger` — corrigindo o token ausente no `:root`).
-  - Utilitários CSS dedicados e limpos para botões táticos, *keycaps* (`<kbd>`), inputs monoespaçados e sliders customizados (`input[type="range"]` cross-browser WebKit/Firefox).
-- [ ] Atualizar `client/index.html` com `<meta name="theme-color">` alinhado ao novo `--bg-ground`, título descritivo e favicon SVG minimalista embutido.
-- [ ] Harmonizar os tons neutros da moldura/cabeçalho interno dos palcos WebGL (`pixi-stage.ts` e `duel-pixi-stage.ts` — apenas fundo de painéis laterais, grade sutil e textos de cabeçalho, **mantendo 100% intactas todas as cores de `CELL_COLORS_HEX` das 7 peças e do bloco de garbage**).
-- [ ] Refinar o acabamento visual de `__root.tsx` (barra superior compacta e discreta durante partidas), `index.tsx` (menu principal competitivo), `play.tsx` (HUD e telemetria Solo) e `room.$roomId.tsx` (lobby, badges de prontidão e placar 1v1), validando `0` violações no `make detect` (`impeccable`).
+#### Tarefa 4.1.1 — Nova Paleta & Sistema Visual Dark Minimalista/Competitivo (`client/src/styles.css`, `client/index.html` & Rotas) ✅
+- [x] Redefinir os tokens de design em `client/src/styles.css` para um tema **grafite/obsidiana minimalista e competitivo** de alta legibilidade e baixa fadiga ocular (modo `Operate` da skill `impeccable`), **sem alterar `CELL_COLORS_HEX` das peças do jogo**:
+  - Superfícies neutras profundas e nítidas (`--bg-ground`, `--bg-panel`, `--bg-elevated`, `--bg-inset`) com separação estrutural por bordas precisas de `1px` (`--border-subtle`, `--border-strong`), eliminando qualquer aspecto residual de boilerplate.
+  - Hierarquia tipográfica e cromática refinada (`--fg-primary`, `--fg-secondary`, `--fg-muted` com contraste ≥ 4.5:1), cor de ação competitiva em âmbar tático (`--accent`, `--accent-strong`, `--accent-subtle`, `--accent-ink`) e tokens semânticos completos (`--status-ok`, `--status-warn`, `--status-danger`).
+  - Utilitários CSS dedicados e limpos para *keycaps* mecânicos (`.keycap`), inputs numéricos (`.tactical-number`) e sliders customizados (`.tactical-slider` cross-browser WebKit/Firefox).
+- [x] Atualizar `client/index.html` com `<meta name="theme-color">` alinhado ao novo `--bg-ground`, título descritivo e favicon SVG minimalista embutido.
+- [x] Harmonizar os tons neutros da moldura/cabeçalho interno dos palcos WebGL (`pixi-stage.ts` e `duel-pixi-stage.ts` — apenas fundo de painéis laterais, grade sutil e textos de cabeçalho, **mantendo 100% intactas todas as cores de `CELL_COLORS_HEX` das 7 peças e do bloco de garbage**).
+- [x] Refinar o acabamento visual de `__root.tsx`, `index.tsx`, `play.tsx` e `room.$roomId.tsx`, validando `0` violações no `make detect` (`impeccable`).
 
-#### Tarefa 3.3.2 — Palco WebGL Duplo `DuelPixiStage` (`client/src/game/duel-pixi-stage.ts`) ✅
-- [x] Reutilizar `BoardView` exportado de `client/src/game/pixi-stage.ts` sem duplicar código de renderização de blocos, *ghost*, *Hold*, *Next 5*, flash de *line clear*, barra vermelha lateral de *garbage* ou banners `T-SPIN`/`B2B`/`COMBO`.
-- [x] Criar `client/src/game/duel-pixi-stage.ts`:
-  - Uma única instância `PIXI.Application` WebGL montando **dois `BoardView` lado a lado no mesmo `<canvas>`** (Jogador Local à esquerda, Oponente à direita), com cabeçalhos WebGL (`Nickname` + `ATK · Linhas · PPS`) e escalonamento responsivo proporcional.
-#### Tarefa 4.1.2 — Tela `/settings` Completa & Persistência em `localStorage` (`client/src/lib/settings.ts` & `client/src/routes/settings.tsx`)
-- [ ] Evoluir `PlayerSettings` em `client/src/lib/settings.ts` (com migração retrocompatível segura da chave `stacker:settings:v1` no `localStorage`):
+#### Tarefa 4.1.2 — Tela `/settings` Completa & Persistência em `localStorage` (`client/src/lib/settings.ts` & `client/src/routes/settings.tsx`) ✅
+- [x] Evoluir `PlayerSettings` em `client/src/lib/settings.ts` (com migração retrocompatível segura da chave `stacker:settings:v1` no `localStorage`):
   - Adicionar preferências persistidas de áudio (`audio: { enabled: boolean, volume: number }`) junto a `nickname`, `handling` (`dasMs`, `arrMs`, `sdf`) e `bindings`.
-  - Implementar helper puro `assignKeyBinding(bindings, action, newCode)` com **resolução automática de conflito** (se `newCode` já estiver atribuído a outra ação, realiza *swap* atômico entre as duas teclas e informa qual ação foi trocada, impedindo teclas duplicadas que colidiriam no `KeyboardInputController`).
-- [ ] Aprimorar a rota `/settings` (`client/src/routes/settings.tsx`):
-  - **Perfil & Áudio:** campo de Nickname padrão (usado automaticamente ao entrar em salas 1v1) + switch de Áudio Ativo e slider de Volume Mestre (`0%..100%`) salvos em `localStorage`.
-  - **Calibração de Handling (`DAS`, `ARR`, `SDF`):** sliders customizados acompanhados de inputs numéricos diretos sincronizados ao milissegundo (`DAS: 16..300 ms`, `ARR: 0..80 ms`, `SDF: 5x..40x` + `∞ Instantâneo`) e *presets* rápidos de 1 clique (*Padrão* `133/10/20x`, *Rápido* `100/5/30x`, *Competitivo 0-ARR* `83/0/∞`).
-  - **Remapeamento de Teclas:** captura interativa por ação com visual de *keycaps* (`<kbd>`), cancelamento via `Escape`, aviso claro quando um *swap* automático de conflito ocorrer, confirmação discreta de persistência automática e botão `"Restaurar padrões"`.
-- [ ] Adicionar testes unitários `client/src/lib/settings.test.ts` cobrindo serialização, migração retrocompatível, *clamping* de limites e *swap* de conflitos de teclas.
+  - Implementar helper puro `assignKeyBinding(bindings, action, newCode)` com **resolução automática de conflito** (*swap* atômico entre duas ações quando a tecla escolhida já estiver em uso).
+- [x] Aprimorar a rota `/settings` (`client/src/routes/settings.tsx`):
+  - **Perfil & Áudio:** campo de Nickname padrão + switch de Áudio Ativo e slider de Volume Mestre (`0%..100%`) salvos em `localStorage`.
+  - **Calibração de Handling (`DAS`, `ARR`, `SDF`):** sliders customizados sincronizados com inputs numéricos diretos (`DAS: 16..300 ms`, `ARR: 0..80 ms`, `SDF: 5x..40x` + botão `∞ Sonic`) e *presets* rápidos de 1 clique (*Padrão*, *Rápido*, *Competitivo 0-ARR*).
+  - **Remapeamento de Teclas:** captura interativa por ação com visual de *keycaps*, cancelamento via `Escape`, aviso claro quando um *swap* automático de conflito ocorrer e botão `"Restaurar padrões"`.
+- [x] Adicionar testes unitários `client/src/lib/settings.test.ts` cobrindo serialização, migração retrocompatível, *clamping* de limites e *swap* de conflitos de teclas.
 
 ---
 
