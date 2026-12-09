@@ -1,7 +1,24 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
+import {
+	computeCountdownTicksForStartAt,
+	GameEngine,
+} from "#/engine/game-engine";
+import type { EngineSnapshot } from "#/engine/types";
+import {
+	DUEL_STAGE_LOGICAL_HEIGHT,
+	DUEL_STAGE_LOGICAL_WIDTH,
+	DuelPixiStage,
+} from "#/game/duel-pixi-stage";
+import { FixedTimestepLoop } from "#/game/game-loop";
+import { KeyboardInputController } from "#/game/input-controller";
 import { formatDurationMs } from "#/lib/records";
-import { loadSettings, saveSettings } from "#/lib/settings";
+import { formatKeyCode, loadSettings, saveSettings } from "#/lib/settings";
+import {
+	createEmptyOpponentSnapshot,
+	deserializeBoardState,
+	serializeBoardState,
+} from "#/net/board-codec";
 import {
 	createRoomApi,
 	fetchRoomInfoApi,
@@ -9,34 +26,33 @@ import {
 	type MatchStartPayload,
 	normalizeRoomId,
 	type PlayerSummary,
+	type ReceiveGarbagePayload,
 	type RoomStatePayload,
 	type ServerMessage,
 } from "#/net/protocol";
 import { RoomWsClient, type WsConnectionStatus } from "#/net/ws-client";
 
+type RoomAdmissionState =
+	| "checking"
+	| "not_found"
+	| "creating"
+	| "joined"
+	| "room_full"
+	| "invalid_id"
+	| "network_error";
+
+const POSE_SYNC_INTERVAL_MS = 85;
+
 export const Route = createFileRoute("/room/$roomId")({
 	component: RoomRoute,
 });
 
-type AdmissionState =
-	| "checking"
-	| "invalid_id"
-	| "not_found"
-	| "creating"
-	| "room_full"
-	| "joined"
-	| "network_error";
-
 function RoomRoute() {
 	const { roomId } = Route.useParams();
-	return <RoomLobby key={roomId} roomId={roomId} />;
-}
-
-function RoomLobby({ roomId }: { roomId: string }) {
 	const navigate = useNavigate();
 	const normalizedId = normalizeRoomId(roomId);
 
-	const [admission, setAdmission] = useState<AdmissionState>(() =>
+	const [admission, setAdmission] = useState<RoomAdmissionState>(() =>
 		normalizedId ? "checking" : "invalid_id",
 	);
 	const [sessionToken, setSessionToken] = useState(0);
@@ -55,9 +71,42 @@ function RoomLobby({ roomId }: { roomId: string }) {
 		null,
 	);
 	const [lastResult, setLastResult] = useState<MatchEndPayload | null>(null);
+	const [inspectingBoards, setInspectingBoards] = useState(false);
 	const [creatingAnother, setCreatingAnother] = useState(false);
 
 	const wsRef = useRef<RoomWsClient | null>(null);
+	const duelHostRef = useRef<HTMLDivElement | null>(null);
+	const duelStageRef = useRef<DuelPixiStage | null>(null);
+	const localEngineRef = useRef<GameEngine | null>(null);
+	const activeMatchRef = useRef<MatchStartPayload | null>(null);
+	activeMatchRef.current = activeMatch;
+
+	const localSnapshotRef = useRef<EngineSnapshot>(
+		createEmptyOpponentSnapshot("countdown", 3),
+	);
+	const opponentSnapshotRef = useRef<EngineSnapshot>(
+		createEmptyOpponentSnapshot("countdown", 3),
+	);
+	const opponentHasFrameRef = useRef(false);
+	const pendingGarbageQueueRef = useRef<ReceiveGarbagePayload[]>([]);
+
+	// Reset room admission state when navigating between different `/room/$roomId` params.
+	useEffect(() => {
+		setErrorBanner(null);
+		setRoomState(null);
+		setActiveMatch(null);
+		setLastResult(null);
+		setInspectingBoards(false);
+		setSessionToken(0);
+		pendingGarbageQueueRef.current = [];
+		opponentHasFrameRef.current = false;
+
+		if (!normalizedId) {
+			setAdmission("invalid_id");
+			return;
+		}
+		setAdmission("checking");
+	}, [normalizedId]);
 
 	// Step 1: Probe GET /api/rooms/:roomId to detect non-existent rooms without side effects.
 	useEffect(() => {
@@ -114,17 +163,66 @@ function RoomLobby({ roomId }: { roomId: string }) {
 
 					case "match_start":
 						setErrorBanner(null);
+						setLastResult(null);
+						setInspectingBoards(false);
+						pendingGarbageQueueRef.current = [];
+						opponentHasFrameRef.current = false;
+						opponentSnapshotRef.current = createEmptyOpponentSnapshot(
+							"countdown",
+							3,
+						);
 						setActiveMatch(message.payload);
 						break;
 
-					case "match_end":
-						setActiveMatch(null);
-						setLastResult(message.payload);
+					case "opponent_state":
+						try {
+							const localPhase = localSnapshotRef.current.phase;
+							const decodedPhase =
+								localPhase === "countdown" ? "countdown" : "playing";
+							const decodedCountdown =
+								localPhase === "countdown"
+									? localSnapshotRef.current.countdownSeconds
+									: 0;
+							opponentSnapshotRef.current = deserializeBoardState(
+								message.payload,
+								decodedPhase,
+								decodedCountdown,
+							);
+							opponentHasFrameRef.current = true;
+
+							if (!activeMatchRef.current) {
+								duelStageRef.current?.render(
+									localSnapshotRef.current,
+									opponentSnapshotRef.current,
+								);
+							}
+						} catch {
+							// Ignore malformed opponent frames safely.
+						}
 						break;
 
-					case "opponent_state":
 					case "receive_garbage":
-						// Stage 3 wires real-time Dual PixiJS BoardView & garbage exchange here.
+						if (localEngineRef.current) {
+							localEngineRef.current.enqueueGarbage(
+								message.payload.lines,
+								message.payload.holeColumn,
+							);
+						} else {
+							pendingGarbageQueueRef.current.push(message.payload);
+						}
+						break;
+
+					case "match_end":
+						if (localEngineRef.current) {
+							localSnapshotRef.current = localEngineRef.current.getSnapshot();
+						}
+						duelStageRef.current?.render(
+							localSnapshotRef.current,
+							opponentSnapshotRef.current,
+						);
+						setActiveMatch(null);
+						setInspectingBoards(false);
+						setLastResult(message.payload);
 						break;
 
 					case "error":
@@ -132,6 +230,7 @@ function RoomLobby({ roomId }: { roomId: string }) {
 							terminalError = true;
 							setRoomState(null);
 							setActiveMatch(null);
+							setLastResult(null);
 							setAdmission("not_found");
 							return;
 						}
@@ -139,6 +238,7 @@ function RoomLobby({ roomId }: { roomId: string }) {
 							terminalError = true;
 							setRoomState(null);
 							setActiveMatch(null);
+							setLastResult(null);
 							setAdmission("room_full");
 							return;
 						}
@@ -173,9 +273,220 @@ function RoomLobby({ roomId }: { roomId: string }) {
 
 	const isSelfReady = selfPlayer?.ready ?? false;
 	const isMatchLive =
-		roomState?.phase === "countdown" || roomState?.phase === "playing";
+		activeMatch !== null ||
+		roomState?.phase === "countdown" ||
+		roomState?.phase === "playing";
 	const readyCount =
 		roomState?.players.reduce((acc, p) => acc + (p.ready ? 1 : 0), 0) ?? 0;
+
+	const showDuelArena = activeMatch !== null || lastResult !== null;
+	const localStageLabel = selfPlayer
+		? `${selfPlayer.nickname} (Você)`
+		: `${nicknameDraft.trim() || "Player"} (Você)`;
+	const opponentStageLabel = opponentPlayer
+		? opponentPlayer.nickname
+		: "Oponente";
+
+	const initialLabelsRef = useRef({
+		localName: localStageLabel,
+		opponentName: opponentStageLabel,
+	});
+	initialLabelsRef.current = {
+		localName: localStageLabel,
+		opponentName: opponentStageLabel,
+	};
+
+	// Step 3: Mount single PixiJS v8 dual-board canvas while a duel is active or showing results.
+	useEffect(() => {
+		if (!showDuelArena) {
+			return;
+		}
+		const hostEl = duelHostRef.current;
+		if (!hostEl) {
+			return;
+		}
+
+		const duelStage = new DuelPixiStage();
+		duelStageRef.current = duelStage;
+
+		void duelStage.mount(hostEl, initialLabelsRef.current).then(() => {
+			duelStage.render(localSnapshotRef.current, opponentSnapshotRef.current);
+		});
+
+		return () => {
+			duelStage.destroy();
+			if (duelStageRef.current === duelStage) {
+				duelStageRef.current = null;
+			}
+		};
+	}, [showDuelArena]);
+
+	// Keep player labels inside the PixiJS stage updated dynamically.
+	useEffect(() => {
+		duelStageRef.current?.setPlayerLabels({
+			localName: localStageLabel,
+			opponentName: opponentStageLabel,
+		});
+	}, [localStageLabel, opponentStageLabel]);
+
+	// Step 4: Run deterministic 60 Hz local simulation + garbage & board_state sync per match.
+	useEffect(() => {
+		if (!activeMatch) {
+			return;
+		}
+
+		const playerSettings = loadSettings();
+		const countdownTicks = computeCountdownTicksForStartAt(
+			activeMatch.startAt,
+			Date.now(),
+		);
+
+		const engine = new GameEngine({
+			mode: "versus",
+			seed: activeMatch.seed,
+			handling: playerSettings.handling,
+			countdownTicks,
+		});
+		localEngineRef.current = engine;
+
+		// Drain any garbage packets that arrived while transitioning into the match effect.
+		if (pendingGarbageQueueRef.current.length > 0) {
+			for (const batch of pendingGarbageQueueRef.current) {
+				engine.enqueueGarbage(batch.lines, batch.holeColumn);
+			}
+			pendingGarbageQueueRef.current = [];
+		}
+
+		const initialSnap = engine.getSnapshot();
+		localSnapshotRef.current = initialSnap;
+
+		if (!opponentHasFrameRef.current) {
+			opponentSnapshotRef.current = {
+				...createEmptyOpponentSnapshot(
+					initialSnap.phase,
+					initialSnap.countdownSeconds,
+				),
+				nextQueue: [...initialSnap.nextQueue],
+			};
+		}
+
+		wsRef.current?.send({
+			type: "board_state",
+			payload: serializeBoardState(initialSnap),
+		});
+
+		let needsImmediateSync = false;
+		let topOutSent = false;
+		let lastSyncAtMs = performance.now();
+		let lastSentPhase = initialSnap.phase;
+		let lastSentHold = initialSnap.holdPiece;
+		let lastSentSignature = computePoseSignature(initialSnap);
+
+		const unsubLocked = engine.on("pieceLocked", () => {
+			needsImmediateSync = true;
+		});
+
+		const unsubGarbageSent = engine.on("garbageSent", (event) => {
+			needsImmediateSync = true;
+			if (event.lines > 0) {
+				wsRef.current?.send({
+					type: "send_garbage",
+					payload: { lines: event.lines },
+				});
+			}
+		});
+
+		const unsubGameOver = engine.on("gameOver", (event) => {
+			if (event.reason !== "topOut" || topOutSent) {
+				return;
+			}
+			topOutSent = true;
+			const finalSnap = engine.getSnapshot();
+			localSnapshotRef.current = finalSnap;
+			wsRef.current?.send({
+				type: "board_state",
+				payload: serializeBoardState(finalSnap),
+			});
+			wsRef.current?.send({
+				type: "player_top_out",
+				payload: { stats: finalSnap.stats },
+			});
+		});
+
+		const inputController = new KeyboardInputController({
+			engine,
+			bindings: playerSettings.bindings,
+			// Disable mid-match solo restart shortcut in 1v1 duels.
+			onRestart: () => {},
+		});
+		inputController.attach();
+
+		const loop = new FixedTimestepLoop({
+			onTick: () => {
+				engine.tick();
+			},
+			onRender: () => {
+				const localSnap = engine.getSnapshot();
+				localSnapshotRef.current = localSnap;
+
+				if (
+					!opponentHasFrameRef.current ||
+					opponentSnapshotRef.current.phase === "countdown"
+				) {
+					opponentSnapshotRef.current = {
+						...opponentSnapshotRef.current,
+						phase: localSnap.phase,
+						countdownSeconds: localSnap.countdownSeconds,
+					};
+				}
+
+				duelStageRef.current?.render(localSnap, opponentSnapshotRef.current);
+
+				if (topOutSent) {
+					return;
+				}
+
+				const now = performance.now();
+				const signature = computePoseSignature(localSnap);
+				const phaseChanged = localSnap.phase !== lastSentPhase;
+				const holdChanged = localSnap.holdPiece !== lastSentHold;
+				const poseWindowElapsed =
+					now - lastSyncAtMs >= POSE_SYNC_INTERVAL_MS &&
+					signature !== lastSentSignature;
+
+				if (
+					needsImmediateSync ||
+					phaseChanged ||
+					holdChanged ||
+					poseWindowElapsed
+				) {
+					needsImmediateSync = false;
+					lastSyncAtMs = now;
+					lastSentPhase = localSnap.phase;
+					lastSentHold = localSnap.holdPiece;
+					lastSentSignature = signature;
+					wsRef.current?.send({
+						type: "board_state",
+						payload: serializeBoardState(localSnap),
+					});
+				}
+			},
+		});
+
+		duelStageRef.current?.render(initialSnap, opponentSnapshotRef.current);
+		loop.start();
+
+		return () => {
+			loop.stop();
+			inputController.detach();
+			unsubLocked();
+			unsubGarbageSent();
+			unsubGameOver();
+			if (localEngineRef.current === engine) {
+				localEngineRef.current = null;
+			}
+		};
+	}, [activeMatch]);
 
 	async function handleCreateCurrentRoom() {
 		if (!normalizedId || admission === "creating") {
@@ -220,6 +531,7 @@ function RoomLobby({ roomId }: { roomId: string }) {
 	function handleReconnect() {
 		setErrorBanner(null);
 		setRoomState(null);
+		setActiveMatch(null);
 		setAdmission("checking");
 	}
 
@@ -410,7 +722,7 @@ function RoomLobby({ roomId }: { roomId: string }) {
 	// 5. Initial Probe Loading State
 	if (admission === "checking") {
 		return (
-			<div className="mx-auto max-w-4xl px-6 py-14">
+			<div className="mx-auto max-w-5xl px-6 py-14">
 				<p className="text-sm text-[var(--fg-secondary)]">
 					Verificando disponibilidade da sala{" "}
 					<span className="font-mono text-[var(--fg-primary)]">
@@ -422,6 +734,7 @@ function RoomLobby({ roomId }: { roomId: string }) {
 		);
 	}
 
+	const activeBindings = loadSettings().bindings;
 	const selfSlot = selfPlayer?.slot ?? 1;
 	const oppSlot = opponentPlayer?.slot ?? (selfSlot === 1 ? 2 : 1);
 	const didWinLastMatch =
@@ -430,22 +743,27 @@ function RoomLobby({ roomId }: { roomId: string }) {
 		lastResult.winnerId === roomState.selfId;
 
 	return (
-		<div className="mx-auto max-w-4xl px-6 py-10">
-			<div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--border-subtle)] pb-6">
+		<div className="mx-auto max-w-6xl px-6 py-8">
+			<div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--border-subtle)] pb-5">
 				<div>
 					<div className="flex flex-wrap items-center gap-3">
-						<h1 className="text-3xl font-bold text-[var(--fg-primary)]">
+						<h1 className="text-2xl font-bold text-[var(--fg-primary)] sm:text-3xl">
 							Sala 1v1{" "}
 							<span className="font-mono text-[var(--accent)]">
 								{normalizedId}
 							</span>
 						</h1>
 						<ConnectionStatusPill status={wsStatus} />
+						{activeMatch ? (
+							<span className="rounded-full bg-[#38bdf824] px-2.5 py-0.5 font-mono text-xs font-medium text-[var(--accent)] tabular-data">
+								Partida #{activeMatch.matchId}
+							</span>
+						) : null}
 					</div>
-					<p className="mt-2 max-w-[58ch] text-sm text-[var(--fg-secondary)]">
-						Compartilhe o link desta sala com seu adversário. Quando os 2
-						jogadores marcarem prontidão, a partida inicia com a mesma seed
-						7-bag.
+					<p className="mt-1.5 max-w-[60ch] text-sm text-[var(--fg-secondary)]">
+						{activeMatch
+							? `Duelo em andamento — Mover: ${formatKeyCode(activeBindings.moveLeft)}/${formatKeyCode(activeBindings.moveRight)} · Girar: ${formatKeyCode(activeBindings.rotateCW)}/${formatKeyCode(activeBindings.rotateCCW)}/${formatKeyCode(activeBindings.rotate180)} · Drop: ${formatKeyCode(activeBindings.hardDrop)} · Hold: ${formatKeyCode(activeBindings.hold)}`
+							: "Compartilhe o link desta sala com seu adversário. Quando os 2 jogadores marcarem prontidão, a partida inicia com a mesma seed 7-bag."}
 					</p>
 				</div>
 
@@ -460,8 +778,8 @@ function RoomLobby({ roomId }: { roomId: string }) {
 					<button
 						type="button"
 						onClick={handleCreateAnotherRoom}
-						disabled={creatingAnother}
-						className="cursor-pointer rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-ground)] px-3.5 py-2 text-sm text-[var(--fg-secondary)] hover:text-[var(--fg-primary)] transition-colors"
+						disabled={creatingAnother || isMatchLive}
+						className="cursor-pointer rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-ground)] px-3.5 py-2 text-sm text-[var(--fg-secondary)] hover:text-[var(--fg-primary)] disabled:cursor-not-allowed disabled:opacity-50 transition-colors"
 					>
 						{creatingAnother ? "Criando..." : "Nova sala"}
 					</button>
@@ -489,253 +807,304 @@ function RoomLobby({ roomId }: { roomId: string }) {
 				</div>
 			) : null}
 
-			{wsStatus === "disconnected" && !errorBanner ? (
-				<div className="mt-6 flex items-center justify-between gap-4 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel)] px-4 py-3 text-sm text-[var(--fg-secondary)]">
-					<span>Conexão WebSocket encerrada com a sala.</span>
-					<button
-						type="button"
-						onClick={handleReconnect}
-						className="cursor-pointer rounded-md bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-ink)]"
-					>
-						Reconectar
-					</button>
-				</div>
-			) : null}
+			{showDuelArena ? (
+				<section
+					aria-label="Arena WebGL 1v1"
+					className="relative mt-6 flex flex-col items-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3 sm:p-4"
+				>
+					<div
+						ref={duelHostRef}
+						style={{
+							width: "100%",
+							maxWidth: `${DUEL_STAGE_LOGICAL_WIDTH}px`,
+							aspectRatio: `${DUEL_STAGE_LOGICAL_WIDTH} / ${DUEL_STAGE_LOGICAL_HEIGHT}`,
+						}}
+						className="flex items-center justify-center"
+					/>
 
-			{isMatchLive && activeMatch ? (
-				<section className="mt-8 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel)] p-6">
-					<div className="flex flex-wrap items-center justify-between gap-4">
-						<div>
-							<h2 className="text-xl font-bold text-[var(--fg-primary)]">
-								Partida #{activeMatch.matchId} em andamento
-							</h2>
-							<p className="mt-1 text-sm text-[var(--fg-secondary)] tabular-data">
-								Seed determinística sincronizada:{" "}
-								<span className="font-mono text-[var(--accent)]">
-									0x{activeMatch.seed.toString(16).padStart(8, "0")}
-								</span>{" "}
-								— Fase:{" "}
-								<span className="font-medium text-[var(--fg-primary)]">
-									{roomState?.phase === "countdown"
-										? "Contagem regressiva"
-										: "Jogando"}
-								</span>
-							</p>
-						</div>
-						<span className="rounded-full bg-[#38bdf822] px-3 py-1 text-xs font-semibold text-[var(--accent)]">
-							Palco PixiJS 1v1 na Etapa 3
-						</span>
-					</div>
-				</section>
-			) : null}
-
-			{roomState?.phase === "finished" && lastResult ? (
-				<section className="mt-8 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-6">
-					<div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--border-subtle)] pb-4">
-						<div>
-							<h2 className="text-xl font-bold text-[var(--fg-primary)]">
-								{didWinLastMatch ? "Vitória na Partida" : "Fim da Partida"} #
-								{lastResult.matchId}
-							</h2>
-							<p className="mt-1 text-sm text-[var(--fg-secondary)]">
-								{lastResult.reason === "opponent_disconnect"
-									? "Encerrada por desconexão do oponente."
-									: "Encerrada por Top Out."}
-							</p>
-						</div>
-
-						{opponentPlayer ? (
-							<button
-								type="button"
-								onClick={handleToggleReady}
-								className={
-									isSelfReady
-										? "cursor-pointer rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-4 py-2 text-sm font-medium text-[var(--fg-primary)] transition-colors"
-										: "cursor-pointer rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-[var(--accent-ink)] hover:bg-[var(--accent-strong)] transition-colors"
-								}
-							>
-								{isSelfReady
-									? `Aguardando revanche (${readyCount}/2)`
-									: `Pedir Revanche (${readyCount}/2)`}
-							</button>
-						) : null}
-					</div>
-
-					<div className="mt-4 overflow-x-auto">
-						<table className="w-full text-left text-sm tabular-data">
-							<thead>
-								<tr className="border-b border-[var(--border-subtle)] text-xs text-[var(--fg-secondary)]">
-									<th className="py-2 pr-4 font-medium">Jogador</th>
-									<th className="py-2 px-3 font-medium">Ataques</th>
-									<th className="py-2 px-3 font-medium">Linhas</th>
-									<th className="py-2 px-3 font-medium">PPS</th>
-									<th className="py-2 pl-3 font-medium">Tempo</th>
-								</tr>
-							</thead>
-							<tbody className="divide-y divide-[var(--border-subtle)]">
-								{lastResult.players.map((entry) => {
-									const isWinner = entry.playerId === lastResult.winnerId;
-									const pps =
-										entry.stats.elapsedMs > 0
-											? entry.stats.piecesLocked /
-												(entry.stats.elapsedMs / 1000)
-											: 0;
-									return (
-										<tr key={entry.playerId}>
-											<td className="py-2.5 pr-4 font-medium text-[var(--fg-primary)]">
-												{entry.nickname}{" "}
-												{isWinner ? (
-													<span className="ml-1.5 text-xs font-semibold text-[var(--status-ok)]">
-														Vencedor
-													</span>
-												) : null}
-											</td>
-											<td className="py-2.5 px-3 font-mono text-[var(--fg-primary)]">
-												{entry.stats.attacksSent}
-											</td>
-											<td className="py-2.5 px-3 font-mono text-[var(--fg-secondary)]">
-												{entry.stats.linesCleared}
-											</td>
-											<td className="py-2.5 px-3 font-mono text-[var(--fg-secondary)]">
-												{pps.toFixed(2)}
-											</td>
-											<td className="py-2.5 pl-3 font-mono text-[var(--fg-secondary)]">
-												{formatDurationMs(entry.stats.elapsedMs)}
-											</td>
-										</tr>
-									);
-								})}
-							</tbody>
-						</table>
-					</div>
-				</section>
-			) : null}
-
-			<section className="mt-8">
-				<div className="flex flex-wrap items-center justify-between gap-2">
-					<h2 className="text-lg font-semibold text-[var(--fg-primary)]">
-						Jogadores no Lobby
-					</h2>
-					<span className="text-xs font-medium text-[var(--fg-secondary)] tabular-data">
-						Prontos: {readyCount} / 2
-					</span>
-				</div>
-
-				<div className="mt-4 grid gap-5 sm:grid-cols-2">
-					<div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-5">
-						<div className="flex items-center justify-between gap-3">
+					{lastResult && !activeMatch && inspectingBoards ? (
+						<div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-3 w-full">
+							<span className="text-xs text-[var(--fg-secondary)]">
+								Inspecionando estado final dos tabuleiros da Partida #
+								{lastResult.matchId}.
+							</span>
 							<div className="flex items-center gap-2.5">
-								<h3 className="text-base font-semibold text-[var(--fg-primary)]">
-									Você (Slot {selfSlot})
-								</h3>
-								{selfPlayer && selfPlayer.wins > 0 ? (
-									<span className="font-mono text-xs text-[var(--accent)] tabular-data">
-										{selfPlayer.wins}V
-									</span>
+								<button
+									type="button"
+									onClick={() => setInspectingBoards(false)}
+									className="cursor-pointer rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 py-1.5 text-xs font-medium text-[var(--fg-primary)] hover:border-[var(--accent)] transition-colors"
+								>
+									Mostrar placar final
+								</button>
+								{opponentPlayer ? (
+									<button
+										type="button"
+										onClick={handleToggleReady}
+										className={
+											isSelfReady
+												? "cursor-pointer rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 py-1.5 text-xs font-medium text-[var(--fg-primary)] transition-colors"
+												: "cursor-pointer rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-ink)] hover:bg-[var(--accent-strong)] transition-colors"
+										}
+									>
+										{isSelfReady
+											? `Aguardando revanche (${readyCount}/2)`
+											: `Pedir Revanche (${readyCount}/2)`}
+									</button>
 								) : null}
 							</div>
-							<ReadyBadge
-								ready={isSelfReady}
-								connected={wsStatus === "connected"}
-							/>
 						</div>
+					) : null}
 
-						<div className="mt-4">
-							<label
-								htmlFor="player-nickname"
-								className="block text-xs font-medium text-[var(--fg-secondary)]"
-							>
-								Nickname na partida
-							</label>
-							<input
-								id="player-nickname"
-								type="text"
-								maxLength={20}
-								value={nicknameDraft}
-								onChange={(e) => setNicknameDraft(e.target.value)}
-								onBlur={() => commitNickname(nicknameDraft)}
-								onKeyDown={(e) => {
-									if (e.key === "Enter") {
-										e.currentTarget.blur();
-									}
-								}}
-								disabled={
-									isSelfReady || isMatchLive || wsStatus !== "connected"
-								}
-								className="mt-1.5 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-ground)] px-3 py-2 text-sm text-[var(--fg-primary)] disabled:opacity-60"
-							/>
+					{lastResult && !activeMatch && !inspectingBoards ? (
+						<div className="absolute inset-0 flex items-center justify-center rounded-xl bg-[#0c0e12e0] p-4 sm:p-6">
+							<div className="w-full max-w-xl rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel)] p-6">
+								<div className="flex flex-wrap items-start justify-between gap-4">
+									<div>
+										<h2
+											className={
+												didWinLastMatch
+													? "text-2xl font-bold text-[var(--status-ok)]"
+													: "text-2xl font-bold text-[var(--fg-primary)]"
+											}
+										>
+											{didWinLastMatch ? "Vitória!" : "Fim de Partida"}
+										</h2>
+										<p className="mt-1 text-sm text-[var(--fg-secondary)]">
+											{lastResult.reason === "opponent_disconnect"
+												? "Partida encerrada por desconexão do oponente."
+												: didWinLastMatch
+													? "Seu adversário atingiu o topo do tabuleiro."
+													: "Seu tabuleiro atingiu o topo (Top Out)."}
+										</p>
+									</div>
+
+									<button
+										type="button"
+										onClick={() => setInspectingBoards(true)}
+										className="cursor-pointer rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-ground)] px-3 py-1.5 text-xs font-medium text-[var(--fg-secondary)] hover:text-[var(--fg-primary)] transition-colors"
+									>
+										Ver tabuleiros
+									</button>
+								</div>
+
+								<div className="mt-4 overflow-x-auto">
+									<table className="w-full text-left text-sm tabular-data">
+										<thead>
+											<tr className="border-b border-[var(--border-subtle)] text-xs text-[var(--fg-secondary)]">
+												<th className="py-2 pr-4 font-medium">Jogador</th>
+												<th className="py-2 px-3 font-medium">Ataques</th>
+												<th className="py-2 px-3 font-medium">Linhas</th>
+												<th className="py-2 px-3 font-medium">PPS</th>
+												<th className="py-2 pl-3 font-medium">Tempo</th>
+											</tr>
+										</thead>
+										<tbody className="divide-y divide-[var(--border-subtle)]">
+											{lastResult.players.map((entry) => {
+												const isWinner = entry.playerId === lastResult.winnerId;
+												const pps =
+													entry.stats.elapsedMs > 0
+														? entry.stats.piecesLocked /
+															(entry.stats.elapsedMs / 1000)
+														: 0;
+												return (
+													<tr key={entry.playerId}>
+														<td className="py-2.5 pr-4 font-medium text-[var(--fg-primary)]">
+															{entry.nickname}
+															{isWinner ? (
+																<span className="ml-2 text-xs font-semibold text-[var(--status-ok)]">
+																	Vencedor
+																</span>
+															) : null}
+														</td>
+														<td className="py-2.5 px-3 font-mono text-[var(--fg-primary)]">
+															{entry.stats.attacksSent}
+														</td>
+														<td className="py-2.5 px-3 font-mono text-[var(--fg-secondary)]">
+															{entry.stats.linesCleared}
+														</td>
+														<td className="py-2.5 px-3 font-mono text-[var(--fg-secondary)]">
+															{pps.toFixed(2)}
+														</td>
+														<td className="py-2.5 pl-3 font-mono text-[var(--fg-secondary)]">
+															{formatDurationMs(entry.stats.elapsedMs)}
+														</td>
+													</tr>
+												);
+											})}
+										</tbody>
+									</table>
+								</div>
+
+								<div className="mt-6 flex flex-wrap items-center justify-end gap-3">
+									<button
+										type="button"
+										onClick={() => {
+											setLastResult(null);
+											setInspectingBoards(false);
+										}}
+										className="cursor-pointer rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-4 py-2 text-sm font-medium text-[var(--fg-primary)] hover:border-[var(--accent)] transition-colors"
+									>
+										Voltar ao lobby
+									</button>
+									{opponentPlayer ? (
+										<button
+											type="button"
+											onClick={handleToggleReady}
+											className={
+												isSelfReady
+													? "cursor-pointer rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-4 py-2 text-sm font-medium text-[var(--fg-primary)] transition-colors"
+													: "cursor-pointer rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-[var(--accent-ink)] hover:bg-[var(--accent-strong)] transition-colors"
+											}
+										>
+											{isSelfReady
+												? `Aguardando revanche (${readyCount}/2)`
+												: `Pedir Revanche (${readyCount}/2)`}
+										</button>
+									) : null}
+								</div>
+							</div>
 						</div>
+					) : null}
+				</section>
+			) : null}
 
-						<button
-							type="button"
-							onClick={handleToggleReady}
-							disabled={wsStatus !== "connected" || !selfPlayer || isMatchLive}
-							className={
-								isSelfReady
-									? "mt-5 w-full cursor-pointer rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-4 py-2.5 text-sm font-medium text-[var(--fg-primary)] disabled:cursor-not-allowed disabled:opacity-50 transition-colors"
-									: "mt-5 w-full cursor-pointer rounded-lg bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-[var(--accent-ink)] hover:bg-[var(--accent-strong)] disabled:cursor-not-allowed disabled:opacity-50 transition-colors"
-							}
-						>
-							{roomState?.phase === "finished"
-								? isSelfReady
-									? "Cancelar Revanche"
-									: "Pronto para Revanche"
-								: isSelfReady
-									? "Cancelar Ready"
-									: "Marcar Ready"}
-						</button>
+			{!activeMatch ? (
+				<section className="mt-8">
+					<div className="flex flex-wrap items-center justify-between gap-2">
+						<h2 className="text-lg font-semibold text-[var(--fg-primary)]">
+							Jogadores no Lobby
+						</h2>
+						<span className="text-xs font-medium text-[var(--fg-secondary)] tabular-data">
+							Prontos: {readyCount} / 2
+						</span>
 					</div>
 
-					<div
-						className={
-							opponentPlayer
-								? "flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-5"
-								: "flex flex-col justify-between rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-panel)] p-5"
-						}
-					>
-						<div>
+					<div className="mt-4 grid gap-5 sm:grid-cols-2">
+						<div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-5">
 							<div className="flex items-center justify-between gap-3">
 								<div className="flex items-center gap-2.5">
 									<h3 className="text-base font-semibold text-[var(--fg-primary)]">
-										{opponentPlayer
-											? `${opponentPlayer.nickname} (Slot ${opponentPlayer.slot})`
-											: `Aguardando Oponente (Slot ${oppSlot})`}
+										Você (Slot {selfSlot})
 									</h3>
-									{opponentPlayer && opponentPlayer.wins > 0 ? (
+									{selfPlayer && selfPlayer.wins > 0 ? (
 										<span className="font-mono text-xs text-[var(--accent)] tabular-data">
-											{opponentPlayer.wins}V
+											{selfPlayer.wins}V
 										</span>
 									) : null}
 								</div>
 								<ReadyBadge
-									ready={opponentPlayer?.ready ?? false}
-									connected={Boolean(opponentPlayer)}
+									ready={isSelfReady}
+									connected={wsStatus === "connected"}
 								/>
 							</div>
 
-							{opponentPlayer ? (
-								<p className="mt-4 max-w-[40ch] text-sm text-[var(--fg-secondary)]">
-									{opponentPlayer.ready
-										? "Adversário pronto. Marque Ready para iniciar a contagem regressiva de 3 segundos."
-										: "Adversário conectado na sala. Aguardando confirmação de prontidão."}
-								</p>
-							) : (
-								<p className="mt-4 max-w-[40ch] text-sm text-[var(--fg-secondary)]">
-									Envie o link desta sala para o segundo jogador. Assim que ele
-									abrir a URL, o slot será preenchido automaticamente.
-								</p>
-							)}
+							<div className="mt-4">
+								<label
+									htmlFor="player-nickname"
+									className="block text-xs font-medium text-[var(--fg-secondary)]"
+								>
+									Nickname na partida
+								</label>
+								<input
+									id="player-nickname"
+									type="text"
+									maxLength={20}
+									value={nicknameDraft}
+									onChange={(e) => setNicknameDraft(e.target.value)}
+									onBlur={() => commitNickname(nicknameDraft)}
+									onKeyDown={(e) => {
+										if (e.key === "Enter") {
+											e.currentTarget.blur();
+										}
+									}}
+									disabled={
+										isSelfReady || isMatchLive || wsStatus !== "connected"
+									}
+									className="mt-1.5 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-ground)] px-3 py-2 text-sm text-[var(--fg-primary)] disabled:opacity-60"
+								/>
+							</div>
+
+							<button
+								type="button"
+								onClick={handleToggleReady}
+								disabled={
+									wsStatus !== "connected" || !selfPlayer || isMatchLive
+								}
+								className={
+									isSelfReady
+										? "mt-5 w-full cursor-pointer rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-4 py-2.5 text-sm font-medium text-[var(--fg-primary)] disabled:cursor-not-allowed disabled:opacity-50 transition-colors"
+										: "mt-5 w-full cursor-pointer rounded-lg bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-[var(--accent-ink)] hover:bg-[var(--accent-strong)] disabled:cursor-not-allowed disabled:opacity-50 transition-colors"
+								}
+							>
+								{roomState?.phase === "finished"
+									? isSelfReady
+										? "Cancelar Revanche"
+										: "Pronto para Revanche"
+									: isSelfReady
+										? "Cancelar Ready"
+										: "Marcar Ready"}
+							</button>
 						</div>
 
-						<div className="mt-6 flex items-center justify-between border-t border-[var(--border-subtle)] pt-4 text-xs text-[var(--fg-secondary)] tabular-data">
-							<span>Código: {normalizedId}</span>
-							<span>Partidas na sessão: {roomState?.matchCount ?? 0}</span>
+						<div
+							className={
+								opponentPlayer
+									? "flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-5"
+									: "flex flex-col justify-between rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-panel)] p-5"
+							}
+						>
+							<div>
+								<div className="flex items-center justify-between gap-3">
+									<div className="flex items-center gap-2.5">
+										<h3 className="text-base font-semibold text-[var(--fg-primary)]">
+											{opponentPlayer
+												? `${opponentPlayer.nickname} (Slot ${opponentPlayer.slot})`
+												: `Aguardando Oponente (Slot ${oppSlot})`}
+										</h3>
+										{opponentPlayer && opponentPlayer.wins > 0 ? (
+											<span className="font-mono text-xs text-[var(--accent)] tabular-data">
+												{opponentPlayer.wins}V
+											</span>
+										) : null}
+									</div>
+									<ReadyBadge
+										ready={opponentPlayer?.ready ?? false}
+										connected={Boolean(opponentPlayer)}
+									/>
+								</div>
+
+								{opponentPlayer ? (
+									<p className="mt-4 max-w-[40ch] text-sm text-[var(--fg-secondary)]">
+										{opponentPlayer.ready
+											? "Adversário pronto. Marque Ready para iniciar a contagem regressiva de 3 segundos."
+											: "Adversário conectado na sala. Aguardando confirmação de prontidão."}
+									</p>
+								) : (
+									<p className="mt-4 max-w-[40ch] text-sm text-[var(--fg-secondary)]">
+										Envie o link desta sala para o segundo jogador. Assim que
+										ele abrir a URL, o slot será preenchido automaticamente.
+									</p>
+								)}
+							</div>
+
+							<div className="mt-6 flex items-center justify-between border-t border-[var(--border-subtle)] pt-4 text-xs text-[var(--fg-secondary)] tabular-data">
+								<span>Código: {normalizedId}</span>
+								<span>Partidas na sessão: {roomState?.matchCount ?? 0}</span>
+							</div>
 						</div>
 					</div>
-				</div>
-			</section>
+				</section>
+			) : null}
 		</div>
 	);
+}
+
+function computePoseSignature(snapshot: EngineSnapshot): string {
+	const active = snapshot.activePiece;
+	const piecePart = active
+		? `${active.type}:${active.x},${active.y},${active.rotation}`
+		: "none";
+	return `${snapshot.phase}|${snapshot.holdPiece ?? "-"}|${snapshot.pendingGarbage}|${piecePart}`;
 }
 
 function ConnectionStatusPill({ status }: { status: WsConnectionStatus }) {

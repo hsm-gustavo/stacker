@@ -6,8 +6,8 @@ Inspeção consolidada de `client/`, `server/` e `Makefile`:
 
 - **[`SPEC.md`](./SPEC.md):** Define o MVP do **Stacker** (block-stacker competitivo a 60 Hz com modos Solo *Sprint 40L* / *Zen* e Multiplayer *1v1* em salas privadas), monorepo `client/` + `server/`, renderização de jogo exclusiva em `<canvas>` WebGL (**PixiJS**) e engine determinística em TypeScript puro (`client/src/engine/`).
 - **[`Makefile`](./Makefile):** Configurado e funcional com `make dev`, `make build`, `make run`, `make test` (`go test -race` + Vitest), `make check`, `make detect` e `make clean`.
-- **[`server/`](./server/):** Fase 1 e **Fase 3 (Etapa 1)** concluídas. Servidor HTTP + WebSocket Go (`cmd/stacker/main.go`, `internal/httpserver/`, `internal/rooms/`, `internal/protocol/`, `internal/web/embed.go`) com `github.com/coder/websocket`, `Hub` de salas concorrente, ator `Room` em goroutine dedicada via channels (2 jogadores, limpeza automática de `30s`, ciclo `waiting → countdown → playing → finished` + *Rematch*), endpoints `POST /api/rooms` e `GET /api/rooms/{roomId}`, `GET /ws` com *keepalive* e testes `go test -race ./...`.
-- **[`client/`](./client/):** Fases 1, 2 e **Fase 3 (Etapa 2)** concluídas. Vite 8 com proxy `/api` e `/ws` para `:8080`, React 19, TypeScript 6, Tailwind CSS v4, Biome 2.4.5, TanStack Router, **Core Engine 100% TypeScript pura** (`client/src/engine/`), **renderização WebGL PixiJS v8** (`BoardView` + `StackerPixiStage` em `client/src/game/pixi-stage.ts`), modos **Sprint 40L** / **Zen** jogáveis em `/play`, camada de rede tipada (`client/src/net/protocol.ts`, `board-codec.ts`, `ws-client.ts` com 31 testes Vitest) e **Lobby 1v1 ao vivo** em `/room/$roomId` (tratamento de sala inexistente/lotada, `join_room`, `set_nickname`, `player_ready`, placar e *Rematch*).
+- **[`server/`](./server/):** Fases 1 e 3 concluídas. Servidor HTTP + WebSocket Go (`cmd/stacker/main.go`, `internal/httpserver/`, `internal/rooms/`, `internal/protocol/`, `internal/web/embed.go`) com `github.com/coder/websocket`, `Hub` de salas concorrente, ator `Room` em goroutine dedicada via channels (2 jogadores, limpeza automática de `30s`, ciclo `waiting → countdown → playing → finished` + *Rematch*), endpoints `POST /api/rooms` e `GET /api/rooms/{roomId}`, `GET /ws` com *keepalive* e testes `go test -race ./...`.
+- **[`client/`](./client/):** Fases 1, 2 e 3 concluídas. Vite 8 com proxy `/api` e `/ws` para `:8080`, React 19, TypeScript 6, Tailwind CSS v4, Biome 2.4.5, TanStack Router, **Core Engine 100% TypeScript pura** (`client/src/engine/` com modos `"sprint"`, `"zen"` e `"versus"`), **renderização WebGL PixiJS v8** (`BoardView`, `StackerPixiStage` e `DuelPixiStage`), modos **Sprint 40L** / **Zen** jogáveis em `/play`, camada de rede tipada (`client/src/net/protocol.ts`, `board-codec.ts`, `ws-client.ts`), **Lobby + Arena 1v1 ao vivo** em `/room/$roomId` com dois tabuleiros sincronizados e troca de *garbage* em tempo real, e 32 testes Vitest passando.
 
 ---
 
@@ -48,9 +48,9 @@ Inspeção consolidada de `client/`, `server/` e `Makefile`:
 
 ---
 
-## 4. Fase 3 — Multiplayer 1v1 em Salas Privadas (Em Andamento)
+## 4. Fase 3 — Multiplayer 1v1 em Salas Privadas (Concluída ✅)
 
-A execução da Fase 3 está dividida em **3 etapas sequenciais e verificáveis**, preservando o isolamento puro de `client/src/engine/` e renderizando ambos os tabuleiros dentro do `<canvas>` WebGL.
+A execução da Fase 3 foi dividida em **3 etapas sequenciais e verificáveis**, preservando o isolamento puro de `client/src/engine/` e renderizando ambos os tabuleiros dentro do `<canvas>` WebGL.
 
 ---
 
@@ -82,35 +82,32 @@ A execução da Fase 3 está dividida em **3 etapas sequenciais e verificáveis*
 #### Tarefa 3.2.2 — Criação/Verificação de Sala & Lobby 1v1 Completo (`client/src/routes/index.tsx` & `room.$roomId.tsx`) ✅
 - [x] Atualizar `client/src/routes/index.tsx` chamando `POST /api/rooms` ao criar nova sala 1v1 e validando códigos na entrada manual.
 - [x] Atualizar `client/src/routes/room.$roomId.tsx` cobrindo sala inexistente (`"Criar sala $roomId"` ou `"Voltar ao menu"` conforme `SPEC.md` Seção 4), sala lotada (`room_full`), lobby conectado em tempo real (`join_room`, `set_nickname`, `player_ready`, cópia de convite) e pós-partida (`match_end` com tabela `tabular-nums` e fluxo de *Rematch*).
-- [x] Validado com `make check` (Biome + `tsc --noEmit`), `make test` (`go test -race` + 31 testes Vitest) e `make detect` (`impeccable detect client/src`).
+- [x] Validado com `make check` (Biome + `tsc --noEmit`), `make test` (`go test -race` + Vitest) e `make detect` (`impeccable detect client/src`).
 
 ---
 
-### Etapa 3 — Arena PixiJS Dupla (Tabuleiro do Oponente) & Sistema de Garbage (`client/`)
+### Etapa 3 — Arena PixiJS Dupla (Tabuleiro do Oponente) & Sistema de Garbage (`client/`) ✅
 
-#### Tarefa 3.3.1 — Modo `"versus"` na Engine Pura & Alinhamento de Countdown (`client/src/engine/`)
-- [ ] Estender `GameMode` (`SoloMode | "versus"`) em `client/src/engine/types.ts` e `client/src/engine/game-engine.ts` mantendo **100% TypeScript puro**:
-  - No modo `"versus"`, a partida não encerra aos `40` clears (opera até `topOut`, como o Zen, mas contabilizando métricas competitivas de ataque/defesa).
-  - Suportar `countdownTicks` configurável no `reset()` / construtor de `GameEngine` para alinhar a contagem regressiva local ao timestamp `match_start.startAt` recebido do servidor (`Math.round(Math.max(0, startAt - Date.now()) / ENGINE_TICK_MS)`).
-- [ ] Adicionar testes unitários em `client/src/engine/game-engine.test.ts` validando determinismo idêntico de duas instâncias `"versus"` com a mesma `seed`, troca cruzada de `garbageSent` → `enqueueGarbage(lines, holeColumn)`, cancelamento recíproco e subida apenas em travamento sem *line clear*.
+#### Tarefa 3.3.1 — Modo `"versus"` na Engine Pura & Alinhamento de Countdown (`client/src/engine/`) ✅
+- [x] Estender `GameMode` (`SoloMode | "versus"`) em `client/src/engine/types.ts` e `client/src/engine/game-engine.ts` mantendo **100% TypeScript puro**:
+  - No modo `"versus"`, a partida não encerra aos `40` clears (opera até `topOut`, contabilizando métricas competitivas de ataque/defesa).
+  - Suportar `countdownTicks` configurável + helper puro `computeCountdownTicksForStartAt` em `GameEngine` para alinhar a contagem regressiva local ao timestamp `match_start.startAt` recebido do servidor.
+- [x] Adicionar testes unitários em `client/src/engine/game-engine.test.ts` validando determinismo idêntico de duas instâncias `"versus"` com a mesma `seed`, continuação além de 40 linhas, troca cruzada de `garbageSent` → `enqueueGarbage(lines, holeColumn)` e `topOut`.
 
-#### Tarefa 3.3.2 — Palco WebGL Duplo `DuelPixiStage` (`client/src/game/duel-pixi-stage.ts`)
-- [ ] Extrair/exportar `BoardView` de `client/src/game/pixi-stage.ts` (sem duplicar código de renderização de blocos, *ghost*, *Hold*, *Next 5*, flash de *line clear*, barra vermelha lateral de *garbage* ou banners `T-SPIN`/`B2B`/`COMBO`).
-- [ ] Criar `client/src/game/duel-pixi-stage.ts`:
-  - Uma única instância `PIXI.Application` WebGL montando **dois `BoardView` lado a lado no mesmo `<canvas>`**:
-    - **Esquerda (Jogador Local):** `BoardView` em escala principal (`1.0`) com resposta a `60 Hz` de `FixedTimestepLoop` + `KeyboardInputController` (sem tecla `R` de restart solo acidental durante duelo online).
-    - **Direita (Oponente):** `BoardView` espelhando todo o `EngineSnapshot` decodificado de `opponent_state` (matriz `10x20` + *peek*, peça ativa/*ghost* na última posição conhecida, *Hold*, *Next 5*, medidor lateral de *garbage* pendente e banners de ataque/combo do adversário).
-  - Cabeçalhos integrados e responsivos identificando cada tabuleiro (`Você` vs `Nickname do Oponente`) e `ResizeObserver` escalando o palco duplo proporcionalmente sem distorcer a razão de aspecto.
+#### Tarefa 3.3.2 — Palco WebGL Duplo `DuelPixiStage` (`client/src/game/duel-pixi-stage.ts`) ✅
+- [x] Reutilizar `BoardView` exportado de `client/src/game/pixi-stage.ts` sem duplicar código de renderização de blocos, *ghost*, *Hold*, *Next 5*, flash de *line clear*, barra vermelha lateral de *garbage* ou banners `T-SPIN`/`B2B`/`COMBO`.
+- [x] Criar `client/src/game/duel-pixi-stage.ts`:
+  - Uma única instância `PIXI.Application` WebGL montando **dois `BoardView` lado a lado no mesmo `<canvas>`** (Jogador Local à esquerda, Oponente à direita), com cabeçalhos WebGL (`Nickname` + `ATK · Linhas · PPS`) e escalonamento responsivo proporcional.
   - Cleanup rigoroso `app.destroy(true, { children: true })` no unmount / transição da rota.
 
-#### Tarefa 3.3.3 — Integração Tempo Real de Rede (`board_state` + `garbage` + `top_out`) em `/room/$roomId`
-- [ ] Conectar os eventos da `GameEngine` local ao `ws-client` durante `countdown` / `playing`:
-  - **Sincronização eficiente de tabuleiro (`SPEC.md` Seção 5):** enviar `board_state` imediatamente ao início da partida, a cada `pieceLocked`, ao usar `hold` e com *throttle* leve (`~100ms` apenas quando a pose `x/y/rotation` da peça ativa mudar), mantendo baixíssimo consumo de banda e dando leitura fluida do oponente.
-  - **Ataque e Cancelamento (`garbageSent`):** a `GameEngine` local já abate automaticamente o ataque gerado da própria fila de *garbage* pendente e emite `garbageSent({ lines, canceledLines })` com o excedente líquido; quando `lines > 0`, o cliente envia imediatamente `send_garbage({ lines })` ao servidor.
-  - **Recebimento de Garbage (`receive_garbage`):** ao receber `{ lines, holeColumn }` do servidor, invoca `engine.enqueueGarbage(lines, holeColumn)` — atualizando instantaneamente a barra vermelha lateral no PixiJS, permitindo contra-ataque/cancelamento antes de travar uma peça sem limpar linha.
-  - **Fim de Partida (`gameOver` / `match_end`):** ao detectar `topOut` local, envia último `board_state` + `player_top_out` imediatamente; ao receber `match_end`, congela o loop de input/simulação, exibe o banner de Vitória/Derrota + estatísticas comparativas (`Linhas`, `Ataques Enviados`, `PPS`, `Tempo`) e habilita o botão de **Revanche (*Rematch*)**.
-- [ ] **Verificação Ponta a Ponta da Fase 3:**
-  - `make test` (`go test -race ./...` + suíte Vitest completa)
+#### Tarefa 3.3.3 — Integração Tempo Real de Rede (`board_state` + `garbage` + `top_out`) em `/room/$roomId` ✅
+- [x] Conectar os eventos da `GameEngine` local ao `ws-client` durante `countdown` / `playing`:
+  - **Sincronização eficiente de tabuleiro (`SPEC.md` Seção 5):** envio de `board_state` imediato ao início da partida, a cada `pieceLocked`, ao enviar/cancelar *garbage*, ao trocar `hold` ou fase, e com *throttle* leve (`85ms` apenas quando a pose da peça ativa mudar).
+  - **Ataque e Cancelamento (`garbageSent`):** abatimento automático da fila local de *garbage* pendente e envio imediato de `send_garbage({ lines })` quando `lines > 0`.
+  - **Recebimento de Garbage (`receive_garbage`):** chamada imediata a `engine.enqueueGarbage(lines, holeColumn)` alimentando a barra vermelha lateral no PixiJS e subindo linhas somente em travamento sem *line clear*.
+  - **Fim de Partida (`gameOver` / `match_end`):** envio imediato do `board_state` final + `player_top_out` em `topOut`, congelamento dos tabuleiros finais (com opção de inspecioná-los), placar comparativo `tabular-data` e fluxo de **Revanche (*Rematch*)**.
+- [x] **Verificação Ponta a Ponta da Fase 3:**
+  - `make test` (`go test -race ./...` + 32 testes Vitest)
   - `make check` (`biome check` + `tsc --noEmit`)
   - `make detect` (`impeccable detect client/src` com 0 violações)
   - `make build` validando o binário único `bin/stacker` servindo SPA + REST + WebSocket 1v1.
