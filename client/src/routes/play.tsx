@@ -255,7 +255,7 @@ function PlayRoute() {
 				</div>
 			</div>
 
-			<div className="mt-6 grid items-start justify-center gap-8 lg:grid-cols-[1fr_17rem]">
+			<div className="mt-6 grid items-start justify-center gap-8 lg:grid-cols-[1fr_17.5rem]">
 				<section
 					aria-label="Palco WebGL do jogo"
 					className="relative flex justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3"
@@ -271,7 +271,7 @@ function PlayRoute() {
 					/>
 
 					{hud.phase === "finished" ? (
-						<div className="absolute inset-0 flex items-center justify-center rounded-xl bg-[#0c0e12d9] p-6">
+						<div className="absolute inset-0 flex items-center justify-center rounded-xl bg-[#09090be6] p-6">
 							<div className="w-full max-w-sm rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel)] p-6 text-center">
 								<h2 className="text-2xl font-bold text-[var(--fg-primary)]">
 									{hud.gameOverReason === "sprintComplete"
@@ -391,34 +391,52 @@ function PlayRoute() {
 							</Link>
 						</div>
 
-						<dl className="mt-3.5 space-y-2 text-xs text-[var(--fg-secondary)]">
+						<dl className="mt-3.5 space-y-2.5 text-xs text-[var(--fg-secondary)]">
 							<div className="flex items-center justify-between gap-2">
 								<dt>Mover</dt>
-								<dd className="font-mono text-[var(--fg-primary)]">
-									{formatKeyCode(settings.bindings.moveLeft)} /{" "}
-									{formatKeyCode(settings.bindings.moveRight)}
+								<dd className="flex items-center gap-1">
+									<kbd className="keycap">
+										{formatKeyCode(settings.bindings.moveLeft)}
+									</kbd>
+									<kbd className="keycap">
+										{formatKeyCode(settings.bindings.moveRight)}
+									</kbd>
 								</dd>
 							</div>
 							<div className="flex items-center justify-between gap-2">
-								<dt>Girar (CW / CCW / 180°)</dt>
-								<dd className="font-mono text-[var(--fg-primary)]">
-									{formatKeyCode(settings.bindings.rotateCW)} /{" "}
-									{formatKeyCode(settings.bindings.rotateCCW)} /{" "}
-									{formatKeyCode(settings.bindings.rotate180)}
+								<dt>Girar</dt>
+								<dd className="flex items-center gap-1">
+									<kbd className="keycap">
+										{formatKeyCode(settings.bindings.rotateCW)}
+									</kbd>
+									<kbd className="keycap">
+										{formatKeyCode(settings.bindings.rotateCCW)}
+									</kbd>
+									<kbd className="keycap">
+										{formatKeyCode(settings.bindings.rotate180)}
+									</kbd>
 								</dd>
 							</div>
 							<div className="flex items-center justify-between gap-2">
-								<dt>Soft / Hard Drop</dt>
-								<dd className="font-mono text-[var(--fg-primary)]">
-									{formatKeyCode(settings.bindings.softDrop)} /{" "}
-									{formatKeyCode(settings.bindings.hardDrop)}
+								<dt>Soft / Hard</dt>
+								<dd className="flex items-center gap-1">
+									<kbd className="keycap">
+										{formatKeyCode(settings.bindings.softDrop)}
+									</kbd>
+									<kbd className="keycap">
+										{formatKeyCode(settings.bindings.hardDrop)}
+									</kbd>
 								</dd>
 							</div>
 							<div className="flex items-center justify-between gap-2">
-								<dt>Hold / Reiniciar</dt>
-								<dd className="font-mono text-[var(--fg-primary)]">
-									{formatKeyCode(settings.bindings.hold)} /{" "}
-									{formatKeyCode(settings.bindings.restart)}
+								<dt>Hold / Reset</dt>
+								<dd className="flex items-center gap-1">
+									<kbd className="keycap">
+										{formatKeyCode(settings.bindings.hold)}
+									</kbd>
+									<kbd className="keycap">
+										{formatKeyCode(settings.bindings.restart)}
+									</kbd>
 								</dd>
 							</div>
 						</dl>

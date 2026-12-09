@@ -755,7 +755,7 @@ function RoomRoute() {
 						</h1>
 						<ConnectionStatusPill status={wsStatus} />
 						{activeMatch ? (
-							<span className="rounded-full bg-[#38bdf824] px-2.5 py-0.5 font-mono text-xs font-medium text-[var(--accent)] tabular-data">
+							<span className="rounded-full bg-[var(--accent-subtle)] px-2.5 py-0.5 font-mono text-xs font-medium text-[var(--accent)] tabular-data">
 								Partida #{activeMatch.matchId}
 							</span>
 						) : null}
@@ -856,7 +856,7 @@ function RoomRoute() {
 					) : null}
 
 					{lastResult && !activeMatch && !inspectingBoards ? (
-						<div className="absolute inset-0 flex items-center justify-center rounded-xl bg-[#0c0e12e0] p-4 sm:p-6">
+						<div className="absolute inset-0 flex items-center justify-center rounded-xl bg-[#09090be6] p-4 sm:p-6">
 							<div className="w-full max-w-xl rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel)] p-6">
 								<div className="flex flex-wrap items-start justify-between gap-4">
 									<div>
@@ -1020,7 +1020,7 @@ function RoomRoute() {
 									disabled={
 										isSelfReady || isMatchLive || wsStatus !== "connected"
 									}
-									className="mt-1.5 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-ground)] px-3 py-2 text-sm text-[var(--fg-primary)] disabled:opacity-60"
+									className="mt-1.5 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-inset)] px-3 py-2 font-mono text-sm text-[var(--fg-primary)] disabled:opacity-60"
 								/>
 							</div>
 
@@ -1110,7 +1110,7 @@ function computePoseSignature(snapshot: EngineSnapshot): string {
 function ConnectionStatusPill({ status }: { status: WsConnectionStatus }) {
 	if (status === "connected") {
 		return (
-			<span className="rounded-full bg-[#34d39924] px-2.5 py-0.5 text-xs font-medium text-[var(--status-ok)]">
+			<span className="rounded-full bg-[var(--status-ok-bg)] px-2.5 py-0.5 text-xs font-medium text-[var(--status-ok)]">
 				Online
 			</span>
 		);
@@ -1123,7 +1123,7 @@ function ConnectionStatusPill({ status }: { status: WsConnectionStatus }) {
 		);
 	}
 	return (
-		<span className="rounded-full bg-[#f8717124] px-2.5 py-0.5 text-xs font-medium text-[var(--status-danger)]">
+		<span className="rounded-full bg-[var(--status-danger-bg)] px-2.5 py-0.5 text-xs font-medium text-[var(--status-danger)]">
 			Offline
 		</span>
 	);
@@ -1145,7 +1145,7 @@ function ReadyBadge({
 	}
 	if (ready) {
 		return (
-			<span className="rounded-full bg-[#34d39924] px-2.5 py-0.5 text-xs font-medium text-[var(--status-ok)]">
+			<span className="rounded-full bg-[var(--status-ok-bg)] px-2.5 py-0.5 text-xs font-medium text-[var(--status-ok)]">
 				Ready
 			</span>
 		);

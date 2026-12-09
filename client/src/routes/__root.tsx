@@ -33,11 +33,11 @@ function RootComponent() {
 	return (
 		<div className="min-h-screen flex flex-col bg-[var(--bg-ground)] text-[var(--fg-primary)]">
 			<header className="border-b border-[var(--border-subtle)] bg-[var(--bg-panel)]">
-				<div className="mx-auto flex max-w-6xl items-center justify-between gap-6 px-6 py-3.5">
-					<div className="flex items-center gap-8">
+				<div className="mx-auto flex max-w-6xl items-center justify-between gap-6 px-6 py-3">
+					<div className="flex items-center gap-7">
 						<Link
 							to="/"
-							className="flex items-center gap-2.5 text-base font-semibold tracking-tight text-[var(--fg-primary)] no-underline"
+							className="flex items-center gap-2.5 text-base font-bold tracking-tight text-[var(--fg-primary)] no-underline"
 						>
 							<svg
 								aria-hidden="true"
@@ -55,25 +55,25 @@ function RootComponent() {
 
 						<nav
 							aria-label="Navegação principal"
-							className="flex items-center gap-5 text-sm"
+							className="flex items-center gap-1.5 text-sm"
 						>
 							<Link
 								to="/"
 								activeOptions={{ exact: true }}
-								className="text-[var(--fg-secondary)] hover:text-[var(--fg-primary)] [&.active]:text-[var(--fg-primary)] [&.active]:font-medium no-underline transition-colors"
+								className="rounded-md px-3 py-1.5 text-[var(--fg-secondary)] hover:text-[var(--fg-primary)] [&.active]:bg-[var(--bg-elevated)] [&.active]:text-[var(--fg-primary)] [&.active]:font-medium no-underline transition-colors"
 							>
 								Início
 							</Link>
 							<Link
 								to="/play"
 								search={{ mode: "sprint" }}
-								className="text-[var(--fg-secondary)] hover:text-[var(--fg-primary)] [&.active]:text-[var(--fg-primary)] [&.active]:font-medium no-underline transition-colors"
+								className="rounded-md px-3 py-1.5 text-[var(--fg-secondary)] hover:text-[var(--fg-primary)] [&.active]:bg-[var(--bg-elevated)] [&.active]:text-[var(--fg-primary)] [&.active]:font-medium no-underline transition-colors"
 							>
 								Solo
 							</Link>
 							<Link
 								to="/settings"
-								className="text-[var(--fg-secondary)] hover:text-[var(--fg-primary)] [&.active]:text-[var(--fg-primary)] [&.active]:font-medium no-underline transition-colors"
+								className="rounded-md px-3 py-1.5 text-[var(--fg-secondary)] hover:text-[var(--fg-primary)] [&.active]:bg-[var(--bg-elevated)] [&.active]:text-[var(--fg-primary)] [&.active]:font-medium no-underline transition-colors"
 							>
 								Controles
 							</Link>
@@ -81,7 +81,7 @@ function RootComponent() {
 					</div>
 
 					<div
-						className="flex items-center gap-2 text-xs text-[var(--fg-secondary)] tabular-data"
+						className="flex items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-3 py-1 text-xs text-[var(--fg-secondary)] tabular-data"
 						aria-live="polite"
 					>
 						<span
@@ -96,7 +96,7 @@ function RootComponent() {
 						/>
 						<span>
 							{health === "online"
-								? "Servidor Go ativo"
+								? "Servidor 1v1 online"
 								: health === "offline"
 									? "Modo local (API offline)"
 									: "Verificando servidor..."}

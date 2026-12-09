@@ -19,7 +19,7 @@ const LOCAL_NAME_STYLE = new TextStyle({
 		'ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
 	fontSize: 15,
 	fontWeight: "700",
-	fill: 0xeef2f8,
+	fill: 0xf4f4f6,
 });
 
 const OPPONENT_NAME_STYLE = new TextStyle({
@@ -27,7 +27,7 @@ const OPPONENT_NAME_STYLE = new TextStyle({
 		'ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
 	fontSize: 15,
 	fontWeight: "700",
-	fill: 0xcbd5e1,
+	fill: 0xd4d4dc,
 });
 
 const TELEMETRY_STYLE = new TextStyle({
@@ -35,7 +35,7 @@ const TELEMETRY_STYLE = new TextStyle({
 		'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace',
 	fontSize: 12,
 	fontWeight: "600",
-	fill: 0x9ba7bc,
+	fill: 0xa1a1ac,
 });
 
 const VS_DIVIDER_STYLE = new TextStyle({
@@ -44,7 +44,7 @@ const VS_DIVIDER_STYLE = new TextStyle({
 	fontSize: 12,
 	fontWeight: "700",
 	letterSpacing: 1.4,
-	fill: 0x64748b,
+	fill: 0x8b8b97,
 });
 
 export interface DuelStagePlayerLabels {
@@ -122,17 +122,17 @@ export class DuelPixiStage {
 		chrome
 			.moveTo(centerDividerX, HEADER_BAND_HEIGHT + 16)
 			.lineTo(centerDividerX, DUEL_STAGE_LOGICAL_HEIGHT - 20)
-			.stroke({ width: 1, color: 0x1f2633 });
+			.stroke({ width: 1, color: 0x232329 });
 
 		// Header accent underline under local board vs neutral underline under opponent board
 		chrome
 			.moveTo(leftX + 16, HEADER_BAND_HEIGHT - 4)
 			.lineTo(leftX + STAGE_LOGICAL_WIDTH - 16, HEADER_BAND_HEIGHT - 4)
-			.stroke({ width: 1.5, color: 0x38bdf8, alpha: 0.45 });
+			.stroke({ width: 1.5, color: 0xf59e0b, alpha: 0.55 });
 		chrome
 			.moveTo(rightX + 16, HEADER_BAND_HEIGHT - 4)
 			.lineTo(rightX + STAGE_LOGICAL_WIDTH - 16, HEADER_BAND_HEIGHT - 4)
-			.stroke({ width: 1.5, color: 0x334155, alpha: 0.7 });
+			.stroke({ width: 1.5, color: 0x363640, alpha: 0.75 });
 
 		const vsText = new Text({ text: "VS", style: VS_DIVIDER_STYLE });
 		vsText.anchor.set(0.5);

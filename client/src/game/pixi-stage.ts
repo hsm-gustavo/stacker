@@ -48,7 +48,7 @@ const LABEL_TEXT_STYLE = new TextStyle({
 	fontSize: 11,
 	fontWeight: "700",
 	letterSpacing: 1.2,
-	fill: 0x9ba7bc,
+	fill: 0xa1a1ac,
 });
 
 const ACTION_TITLE_STYLE = new TextStyle({
@@ -57,7 +57,7 @@ const ACTION_TITLE_STYLE = new TextStyle({
 	fontSize: 13,
 	fontWeight: "800",
 	letterSpacing: 0.6,
-	fill: 0x38bdf8,
+	fill: 0xf59e0b,
 });
 
 const ACTION_SUB_STYLE = new TextStyle({
@@ -65,7 +65,7 @@ const ACTION_SUB_STYLE = new TextStyle({
 		'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace',
 	fontSize: 11,
 	fontWeight: "600",
-	fill: 0xfbbf24,
+	fill: 0xf4f4f6,
 });
 
 const COUNTDOWN_STYLE = new TextStyle({
@@ -73,7 +73,7 @@ const COUNTDOWN_STYLE = new TextStyle({
 		'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace',
 	fontSize: 54,
 	fontWeight: "800",
-	fill: 0xeef2f8,
+	fill: 0xf4f4f6,
 });
 
 interface FlashEffect {
@@ -258,7 +258,7 @@ export class BoardView {
 		// 4. HOLD piece preview inside canvas
 		if (snapshot.holdPiece) {
 			const holdColor = snapshot.holdLocked
-				? 0x475569
+				? 0x52525b
 				: CELL_COLORS_HEX[PIECE_TO_CELL[snapshot.holdPiece]];
 			this.drawPreviewPiece(
 				this.dynamicQueueLayer,
@@ -336,7 +336,7 @@ export class BoardView {
 							PLAYFIELD_WIDTH,
 							CELL_SIZE,
 						)
-						.fill({ color: 0xeef2f8, alpha: flashAlpha });
+						.fill({ color: 0xf4f4f6, alpha: flashAlpha });
 				}
 			} else {
 				this.activeFlash = null;
@@ -368,7 +368,7 @@ export class BoardView {
 					PLAYFIELD_WIDTH,
 					PLAYFIELD_HEIGHT,
 				)
-				.fill({ color: 0x0c0e12, alpha: 0.55 });
+				.fill({ color: 0x060608, alpha: 0.62 });
 			this.countdownText.text = String(snapshot.countdownSeconds);
 			this.countdownText.visible = true;
 		} else {
@@ -380,37 +380,42 @@ export class BoardView {
 		const g = this.staticLayer;
 		g.clear();
 
-		// Playfield background (20 visible rows)
+		// Playfield background (20 visible rows — pure neutral obsidian so piece colors pop cleanly)
 		g.roundRect(
 			this.boardX,
 			this.boardTopVisibleY,
 			PLAYFIELD_WIDTH,
 			PLAYFIELD_HEIGHT,
 			4,
-		).fill({ color: 0x0b0e14 });
+		).fill({
+			color: 0x060608,
+		});
 
 		// Subtle 10x20 internal grid lines
 		for (let col = 1; col < BOARD_COLS; col++) {
 			const x = this.boardX + col * CELL_SIZE;
 			g.moveTo(x, this.boardTopVisibleY)
 				.lineTo(x, this.boardTopVisibleY + PLAYFIELD_HEIGHT)
-				.stroke({ width: 1, color: 0x171d29 });
+				.stroke({ width: 1, color: 0x15151a });
 		}
 		for (let row = 1; row < VISIBLE_ROWS; row++) {
 			const y = this.boardTopVisibleY + row * CELL_SIZE;
 			g.moveTo(this.boardX, y)
 				.lineTo(this.boardX + PLAYFIELD_WIDTH, y)
-				.stroke({ width: 1, color: 0x171d29 });
+				.stroke({ width: 1, color: 0x15151a });
 		}
 
-		// Crisp outer frame around visible 10x20 matrix + top skyline rule
+		// Crisp outer frame around visible 10x20 matrix
 		g.roundRect(
 			this.boardX,
 			this.boardTopVisibleY,
 			PLAYFIELD_WIDTH,
 			PLAYFIELD_HEIGHT,
 			4,
-		).stroke({ width: 2, color: 0x2c374b });
+		).stroke({
+			width: 2,
+			color: 0x2f2f38,
+		});
 
 		// Lateral garbage meter trough
 		g.roundRect(
@@ -420,19 +425,19 @@ export class BoardView {
 			PLAYFIELD_HEIGHT,
 			4,
 		)
-			.fill({ color: 0x0b0e14 })
-			.stroke({ width: 1, color: 0x232b3a });
+			.fill({ color: 0x060608 })
+			.stroke({ width: 1, color: 0x232329 });
 
 		// HOLD container box
 		g.roundRect(this.holdX, this.holdBoxY, SIDE_PANEL_WIDTH, 84, 6)
-			.fill({ color: 0x0f131b })
-			.stroke({ width: 1, color: 0x232b3a });
+			.fill({ color: 0x0c0c10 })
+			.stroke({ width: 1, color: 0x232329 });
 
 		// NEXT container box (holds 5 pieces)
 		const nextBoxHeight = NEXT_QUEUE_SIZE * 76 + 12;
 		g.roundRect(this.nextX, this.nextBoxY, SIDE_PANEL_WIDTH, nextBoxHeight, 6)
-			.fill({ color: 0x0f131b })
-			.stroke({ width: 1, color: 0x232b3a });
+			.fill({ color: 0x0c0c10 })
+			.stroke({ width: 1, color: 0x232329 });
 	}
 
 	private rowToPixelY(boardRow: number): number {
